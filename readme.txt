@@ -1,10 +1,10 @@
-=== Krepling Pay ===
+=== Krepling Pay for WooCommerce ===
 Contributors: bennypoon
 Tags: payments, checkout, woocommerce, subscriptions, wallet
 Requires at least: 6.5
-Tested up to: 6.9
+Tested up to: 7.0
 Requires PHP: 8.0
-Stable tag: 1.0.0
+Stable tag: 1.0.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 Requires WooCommerce: 8.2
@@ -83,10 +83,27 @@ Privacy Policy:
 
 == Source Code ==
 
-This plugin includes generated or compressed front-end assets.
+This plugin includes generated, compressed, or bundled front-end assets.
 
-The public source repository for the plugin is:
-* https://github.com/krepling-inc/krepling-pay-for-woocommerce [**PLACEHOLDER**]
+Public source repositories for bundled or generated assets used or shipped with this plugin:
+
+* Plugin source repository:
+  https://github.com/Krepling/krepling-pay-for-woocommerce
+
+* assets/js/legacy-checkout/shared/utils.js
+  Google libphonenumber source:
+  https://github.com/google/libphonenumber
+
+* assets/js/legacy-checkout/shared/intlTelInput-jquery.min.js
+  assets/css/legacy-checkout/shared/intlTelInput.css
+  intl-tel-input source:
+  https://github.com/jackocnr/intl-tel-input
+
+* assets/js/legacy-checkout/shared/inputmask.bundle.min.js
+  Inputmask source:
+  https://github.com/RobinHerbots/Inputmask
+
+Build and development files for this plugin are available in the public plugin repository listed above.
 
 == Installation ==
 

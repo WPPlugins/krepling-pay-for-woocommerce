@@ -1,0 +1,413 @@
+.kp-thankyou-phone-prompt[hidden] {
+  display: none !important;
+}
+
+.kp-thankyou-phone-prompt {
+  bottom: 24px;
+  left: auto;
+  max-width: min(420px, calc(100vw - 32px));
+  opacity: 1;
+  position: fixed;
+  right: 24px;
+  top: auto;
+  transform: translateY(0);
+  transition: opacity 0.24s ease, transform 0.24s ease;
+  width: 100%;
+  z-index: 9999;
+}
+
+.kp-thankyou-phone-prompt.is-closing {
+  opacity: 0;
+  transform: translateY(16px);
+  pointer-events: none;
+}
+
+.kp-thankyou-phone-prompt__dialog {
+  background: #fff;
+  border: 1px solid rgba(17, 24, 39, 0.08);
+  border-radius: 20px;
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.16);
+  padding: 24px;
+}
+
+.kp-thankyou-phone-prompt__step[hidden] {
+  display: none !important;
+}
+
+.kp-thankyou-phone-prompt__step:not([hidden]) {
+  animation: kp-thankyou-phone-prompt-fade-in 0.24s ease;
+}
+
+.kp-thankyou-phone-prompt__eyebrow {
+  color: #7700e2;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  margin: 0 0 8px;
+  text-transform: uppercase;
+}
+
+.kp-thankyou-phone-prompt__title {
+  color: #111827;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.2;
+  margin: 0 0 12px;
+}
+
+.kp-thankyou-phone-prompt__copy {
+  color: #4b5563;
+  font-size: 15px;
+  line-height: 1.6;
+  margin: 0 0 20px;
+}
+
+.kp-thankyou-phone-prompt__field {
+  display: block;
+  margin: 0 0 16px;
+}
+
+.kp-thankyou-phone-prompt__label {
+  color: #111827;
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  margin: 0 0 8px;
+}
+
+.kp-thankyou-phone-prompt__input {
+  appearance: none;
+  background: #fff;
+  border: 1px solid #d1d5db;
+  border-radius: 12px;
+  color: #111827;
+  font-size: 16px;
+  line-height: 1.4;
+  min-height: 52px;
+  padding: 12px 14px;
+  width: 100%;
+}
+
+.kp-thankyou-phone-prompt__smart-group {
+  position: relative;
+  --kp-thankyou-phone-picker-width: 0px;
+}
+
+.kp-thankyou-phone-prompt__smart-group .iti,
+.kp-thankyou-phone-prompt__smart-group .intl-tel-input {
+  display: block;
+  width: 100%;
+}
+
+.kp-thankyou-phone-prompt__smart-group .iti__flag-container,
+.kp-thankyou-phone-prompt__smart-group .flag-container {
+  left: auto !important;
+  right: 0 !important;
+  padding: 1px 0 1px 1px;
+  display: none !important;
+}
+
+.kp-thankyou-phone-prompt__smart-group.is-phone-active .iti__flag-container,
+.kp-thankyou-phone-prompt__smart-group.is-phone-active .flag-container {
+  display: flex !important;
+}
+
+.kp-thankyou-phone-prompt__smart-group .iti__selected-flag,
+.kp-thankyou-phone-prompt__smart-group .selected-flag {
+  width: auto !important;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  padding: 0 10px 0 12px !important;
+}
+
+.kp-thankyou-phone-prompt__smart-group .iti__selected-flag:focus,
+.kp-thankyou-phone-prompt__smart-group .iti__selected-flag:active,
+.kp-thankyou-phone-prompt__smart-group .selected-flag:focus,
+.kp-thankyou-phone-prompt__smart-group .selected-flag:active {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+.kp-thankyou-phone-prompt__smart-group .iti__selected-dial-code,
+.kp-thankyou-phone-prompt__smart-group .selected-dial-code {
+  margin-left: 6px;
+  color: #111827;
+}
+
+.kp-thankyou-phone-prompt__smart-group .iti__arrow,
+.kp-thankyou-phone-prompt__smart-group .iti-arrow {
+  margin-left: 8px;
+}
+
+.kp-thankyou-phone-prompt__smart-group .iti__country-list,
+.kp-thankyou-phone-prompt__smart-group .country-list {
+  z-index: 10000;
+}
+
+.kp-thankyou-phone-prompt__smart-group .kp-thankyou-phone-prompt__input {
+  padding-left: 14px !important;
+  padding-right: 44px !important;
+  text-align: left !important;
+  direction: ltr;
+}
+
+.kp-thankyou-phone-prompt__smart-group.is-phone-active .kp-thankyou-phone-prompt__input {
+  padding-right: calc(var(--kp-thankyou-phone-picker-width, 0px) + 44px) !important;
+}
+
+.kp-thankyou-phone-prompt__smart-group .kp-thankyou-phone-prompt__input::placeholder,
+.kp-thankyou-phone-prompt__smart-group .kp-thankyou-phone-prompt__input::-webkit-input-placeholder,
+.kp-thankyou-phone-prompt__smart-group .kp-thankyou-phone-prompt__input::-moz-placeholder,
+.kp-thankyou-phone-prompt__smart-group .kp-thankyou-phone-prompt__input:-ms-input-placeholder {
+  text-align: left;
+}
+
+.kp-thankyou-phone-prompt__input:focus {
+  border-color: #7700e2;
+  box-shadow: 0 0 0 4px rgba(119, 0, 226, 0.12);
+  outline: none;
+}
+
+.kp-thankyou-phone-prompt__input.is-error {
+  border-color: #dc2626;
+}
+
+.kp-thankyou-phone-prompt__otp-stage {
+  display: grid;
+  gap: 0;
+}
+
+.kp-thankyou-phone-prompt__otp-stage[hidden],
+.kp-thankyou-phone-prompt__otp-success[hidden] {
+  display: none !important;
+}
+
+.kp-thankyou-phone-prompt__otp-stage.is-leaving {
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+.kp-thankyou-phone-prompt__otp-shell {
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+}
+
+.kp-thankyou-phone-prompt__otp-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 86px;
+  opacity: 0.01;
+  border: 0;
+  background: transparent;
+  color: transparent;
+  caret-color: transparent;
+  z-index: 2;
+}
+
+.kp-thankyou-phone-prompt__otp-boxes {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.kp-thankyou-phone-prompt__otp-box {
+  min-height: 86px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #f8fafc;
+  border: 1px solid rgba(17, 24, 39, 0.12);
+  border-radius: 14px;
+  box-shadow: inset 0 0 5px rgba(15, 23, 42, 0.08);
+  color: #111827;
+  font-size: 2rem;
+  font-weight: 700;
+  line-height: 1;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease, transform 0.18s ease;
+}
+
+.kp-thankyou-phone-prompt__otp-box.is-active {
+  border-color: #7700e2;
+  box-shadow: 0 0 0 1px #7700e2, inset 0 0 5px rgba(15, 23, 42, 0.08);
+  background: #fff;
+  transform: translateY(-1px);
+}
+
+.kp-thankyou-phone-prompt__otp-box.is-error {
+  border-color: #dc2626;
+  box-shadow: 0 0 0 1px #dc2626, inset 0 0 5px rgba(185, 28, 28, 0.15);
+}
+
+.kp-thankyou-phone-prompt__otp-success {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  padding: 6px 0 0;
+  animation: kp-thankyou-phone-prompt-success-in 0.26s ease;
+}
+
+.kp-thankyou-phone-prompt__otp-success-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(22, 163, 74, 0.12);
+  color: #15803d;
+}
+
+.kp-thankyou-phone-prompt__otp-success-icon svg {
+  width: 28px;
+  height: 28px;
+}
+
+.kp-thankyou-phone-prompt__otp-success-title {
+  color: #111827;
+  display: block;
+  font-size: 1rem;
+  line-height: 1.35;
+}
+
+.kp-thankyou-phone-prompt__otp-success-copy {
+  color: #4b5563;
+  margin: 0;
+  font-size: 0.9375rem;
+  line-height: 1.6;
+}
+
+.kp-thankyou-phone-prompt__smart-clear {
+  position: absolute;
+  top: 50%;
+  right: 12px;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  color: #8a8a8a;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  z-index: 6;
+}
+
+.kp-thankyou-phone-prompt__smart-group.is-phone-active .kp-thankyou-phone-prompt__smart-clear {
+  right: calc(var(--kp-thankyou-phone-picker-width, 0px) + 12px);
+}
+
+.kp-thankyou-phone-prompt__smart-clear[hidden] {
+  display: none !important;
+}
+
+.kp-thankyou-phone-prompt__status,
+.kp-thankyou-phone-prompt__error {
+  font-size: 14px;
+  line-height: 1.5;
+  margin: 0 0 12px;
+  animation: kp-thankyou-phone-prompt-fade-in 0.18s ease;
+}
+
+.kp-thankyou-phone-prompt__status {
+  color: #166534;
+}
+
+.kp-thankyou-phone-prompt__error {
+  color: #b91c1c;
+}
+
+.kp-thankyou-phone-prompt__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.kp-thankyou-phone-prompt__button {
+  appearance: none;
+  border: 0;
+  border-radius: 999px;
+  cursor: pointer;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.2;
+  min-height: 48px;
+  padding: 0 18px;
+  transition: transform 0.18s ease, opacity 0.18s ease, background-color 0.18s ease, color 0.18s ease;
+}
+
+.kp-thankyou-phone-prompt__button:disabled {
+  cursor: default;
+  opacity: 0.72;
+}
+
+.kp-thankyou-phone-prompt__button--primary {
+  background: linear-gradient(135deg, #7c1dff 0%, #a300ff 100%);
+  color: #fff;
+}
+
+.kp-thankyou-phone-prompt__button--secondary,
+.kp-thankyou-phone-prompt__button--ghost {
+  background: #f3f4f6;
+  color: #111827;
+}
+
+.kp-thankyou-phone-prompt__button:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+@keyframes kp-thankyou-phone-prompt-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes kp-thankyou-phone-prompt-success-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (max-width: 640px) {
+  .kp-thankyou-phone-prompt {
+    bottom: 16px;
+    max-width: none;
+    right: 16px;
+    width: calc(100vw - 32px);
+  }
+
+  .kp-thankyou-phone-prompt__dialog {
+    padding: 20px;
+  }
+
+  .kp-thankyou-phone-prompt__actions {
+    flex-direction: column;
+  }
+
+  .kp-thankyou-phone-prompt__button {
+    width: 100%;
+  }
+
+  .kp-thankyou-phone-prompt__otp-box {
+    min-height: 74px;
+    font-size: 1.7rem;
+  }
+}

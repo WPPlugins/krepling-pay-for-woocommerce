@@ -36,7 +36,9 @@ if (!function_exists('krepling_plugin_session_keys')) {
     function krepling_plugin_session_keys()
     {
         return [
+            'otp_token_info',
             'token_info',
+            'shopper_token',
             'current_browserName',
             'current_deviceLocation',
             'login_data',
@@ -49,11 +51,18 @@ if (!function_exists('krepling_plugin_session_keys')) {
             'defaultCurrencySymbol',
             'defaultCurrencyAndSymbol',
             'defaultCurrencyName',
+            'baseCurrencySymbol',
+            'baseCurrencyAndSymbol',
+            'baseCurrencyName',
             'cart_amount',
             'listCurrency',
             'product_details',
+            'deleted_payment_method_ids',
             'reviewDeviceData',
             'krepling_pending_order_id',
+            'krepling_pending_smart_identifier',
+            'krepling_verified_smart_identifier',
+            'krepling_post_payment_ephemeral_auth',
         ];
     }
 }
@@ -91,6 +100,24 @@ if (!function_exists('krepling_wc_session_set')) {
     }
 }
 
+if (!function_exists('krepling_wc_session_commit')) {
+    function krepling_wc_session_commit()
+    {
+        $session = krepling_get_wc_session();
+        if (!$session) {
+            return;
+        }
+
+        if (method_exists($session, 'set_customer_session_cookie')) {
+            $session->set_customer_session_cookie(true);
+        }
+
+        if (method_exists($session, 'save_data')) {
+            $session->save_data();
+        }
+    }
+}
+
 if (!function_exists('krepling_wc_session_forget')) {
     function krepling_wc_session_forget($key)
     {
@@ -109,9 +136,14 @@ if (!function_exists('krepling_wc_session_forget')) {
 }
 
 if (!function_exists('krepling_clear_plugin_session_state')) {
-    function krepling_clear_plugin_session_state()
+    function krepling_clear_plugin_session_state(array $preserveKeys = [])
     {
+        $preserveMap = array_fill_keys(array_map('strval', $preserveKeys), true);
+
         foreach (krepling_plugin_session_keys() as $key) {
+            if (isset($preserveMap[(string) $key])) {
+                continue;
+            }
             krepling_wc_session_forget($key);
         }
     }
@@ -175,6 +207,150 @@ if (!function_exists('krepling_wc_session_list_currency')) {
         $listCurrency = krepling_wc_session_get('listCurrency', []);
 
         return is_array($listCurrency) ? $listCurrency : [];
+    }
+}
+
+if (!function_exists('krepling_wc_session_deleted_payment_method_ids')) {
+    function krepling_wc_session_deleted_payment_method_ids()
+    {
+        $deletedIds = krepling_wc_session_get('deleted_payment_method_ids', []);
+
+        if (!is_array($deletedIds)) {
+            return [];
+        }
+
+        return array_values(array_filter(array_map(static function ($value) {
+            return sanitize_text_field((string) $value);
+        }, $deletedIds)));
+    }
+}
+
+if (!function_exists('krepling_wc_session_mark_deleted_payment_method_id')) {
+    function krepling_wc_session_mark_deleted_payment_method_id($cardId)
+    {
+        $cardId = sanitize_text_field((string) $cardId);
+
+        if ($cardId === '') {
+            return;
+        }
+
+        $deletedIds = krepling_wc_session_deleted_payment_method_ids();
+        $deletedIds[] = $cardId;
+        $deletedIds = array_values(array_unique(array_filter($deletedIds)));
+        krepling_wc_session_set('deleted_payment_method_ids', $deletedIds);
+    }
+}
+
+if (!function_exists('krepling_wc_session_unmark_deleted_payment_method_id')) {
+    function krepling_wc_session_unmark_deleted_payment_method_id($cardId)
+    {
+        $cardId = sanitize_text_field((string) $cardId);
+
+        if ($cardId === '') {
+            return;
+        }
+
+        $deletedIds = array_values(array_filter(
+            krepling_wc_session_deleted_payment_method_ids(),
+            static function ($deletedId) use ($cardId) {
+                return $deletedId !== $cardId;
+            }
+        ));
+
+        if (empty($deletedIds)) {
+            krepling_wc_session_forget('deleted_payment_method_ids');
+            return;
+        }
+
+        krepling_wc_session_set('deleted_payment_method_ids', $deletedIds);
+    }
+}
+
+if (!function_exists('krepling_wc_session_base_currency_name')) {
+    function krepling_wc_session_base_currency_name()
+    {
+        $currencyName = sanitize_text_field((string) krepling_wc_session_get('baseCurrencyName', ''));
+
+        return $currencyName !== '' ? strtoupper($currencyName) : '';
+    }
+}
+
+if (!function_exists('krepling_wc_session_set_base_currency_context')) {
+    function krepling_wc_session_set_base_currency_context($currencyName, $currencySymbol = '')
+    {
+        $currencyName = strtoupper(sanitize_text_field((string) $currencyName));
+        if ($currencyName === '') {
+            return;
+        }
+
+        $currencySymbol = sanitize_text_field((string) $currencySymbol);
+        if ($currencySymbol === '' && function_exists('get_woocommerce_currency_symbol')) {
+            $currencySymbol = sanitize_text_field((string) get_woocommerce_currency_symbol($currencyName));
+        }
+
+        krepling_wc_session_set('baseCurrencyName', $currencyName);
+
+        if ($currencySymbol !== '') {
+            krepling_wc_session_set('baseCurrencySymbol', $currencySymbol);
+            krepling_wc_session_set('baseCurrencyAndSymbol', $currencyName . '(' . $currencySymbol . ')');
+        }
+    }
+}
+
+if (!function_exists('krepling_wc_session_sync_currency_context')) {
+    function krepling_wc_session_sync_currency_context($currencyName, $currencySymbol = '')
+    {
+        $currencyName = strtoupper(sanitize_text_field((string) $currencyName));
+        if ($currencyName === '') {
+            return false;
+        }
+
+        $currencySymbol = sanitize_text_field((string) $currencySymbol);
+        if ($currencySymbol === '' && function_exists('get_woocommerce_currency_symbol')) {
+            $currencySymbol = sanitize_text_field((string) get_woocommerce_currency_symbol($currencyName));
+        }
+
+        $storedBaseCurrency = function_exists('krepling_wc_session_base_currency_name')
+            ? krepling_wc_session_base_currency_name()
+            : strtoupper(sanitize_text_field((string) krepling_wc_session_get('baseCurrencyName', '')));
+        $needsReset = $storedBaseCurrency !== '' && $storedBaseCurrency !== $currencyName;
+        $expectedCurrencyLabel = $currencyName . '(' . $currencySymbol . ')';
+        $storedDefaultCurrency = strtoupper(sanitize_text_field((string) krepling_wc_session_get('defaultCurrencyName', '')));
+        $storedDefaultSymbol = sanitize_text_field((string) krepling_wc_session_get('defaultCurrencySymbol', ''));
+        $storedDefaultLabel = sanitize_text_field((string) krepling_wc_session_get('defaultCurrencyAndSymbol', ''));
+        $needsDisplayReset = $storedDefaultCurrency !== $currencyName ||
+            $storedDefaultSymbol !== $currencySymbol ||
+            $storedDefaultLabel !== $expectedCurrencyLabel;
+
+        krepling_wc_session_set_base_currency_context($currencyName, $currencySymbol);
+
+        if ($needsReset || $needsDisplayReset) {
+            krepling_wc_session_set('defaultCurrencySymbol', $currencySymbol);
+            krepling_wc_session_set('defaultCurrencyAndSymbol', $expectedCurrencyLabel);
+            krepling_wc_session_set('defaultCurrencyName', $currencyName);
+            krepling_wc_session_forget('cart_amount');
+            krepling_wc_session_forget('product_details');
+
+            if (function_exists('krepling_local_currency_catalog')) {
+                krepling_wc_session_set('listCurrency', krepling_local_currency_catalog($currencyName));
+            }
+
+            return true;
+        }
+
+        if (krepling_wc_session_get('cart_amount') !== null) {
+            krepling_wc_session_forget('cart_amount');
+        }
+
+        if (krepling_wc_session_get('product_details') !== null) {
+            krepling_wc_session_forget('product_details');
+        }
+
+        if (empty(krepling_wc_session_list_currency()) && function_exists('krepling_local_currency_catalog')) {
+            krepling_wc_session_set('listCurrency', krepling_local_currency_catalog($currencyName));
+        }
+
+        return false;
     }
 }
 

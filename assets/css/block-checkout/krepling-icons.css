@@ -1,0 +1,61 @@
+:is(#krepling_paymentgateway, .addcardmodel, .addchangedmodel, .krepling-block-checkout-content) .fa,
+:is(#krepling_paymentgateway, .addcardmodel, .addchangedmodel, .krepling-block-checkout-content) .fas,
+:is(#krepling_paymentgateway, .addcardmodel, .addchangedmodel, .krepling-block-checkout-content) .far {
+  display: inline-block;
+  font-family: Arial, sans-serif;
+  font-style: normal;
+  font-variant: normal;
+  font-weight: 700;
+  line-height: 1;
+  speak: none;
+  text-rendering: auto;
+}
+
+:is(#krepling_paymentgateway, .addcardmodel, .addchangedmodel, .krepling-block-checkout-content) .fa::before,
+:is(#krepling_paymentgateway, .addcardmodel, .addchangedmodel, .krepling-block-checkout-content) .fas::before,
+:is(#krepling_paymentgateway, .addcardmodel, .addchangedmodel, .krepling-block-checkout-content) .far::before {
+  display: inline-block;
+}
+
+:is(#krepling_paymentgateway, .addcardmodel, .addchangedmodel, .krepling-block-checkout-content) .fa-angle-left::before,
+:is(#krepling_paymentgateway, .addcardmodel, .addchangedmodel, .krepling-block-checkout-content) .fa-chevron-left::before {
+  content: "\2039";
+}
+
+:is(#krepling_paymentgateway, .addcardmodel, .addchangedmodel, .krepling-block-checkout-content) .fa-angle-right::before,
+:is(#krepling_paymentgateway, .addcardmodel, .addchangedmodel, .krepling-block-checkout-content) .fa-chevron-right::before {
+  content: "\203A";
+}
+
+:is(#krepling_paymentgateway, .addcardmodel, .addchangedmodel, .krepling-block-checkout-content) .fa-times::before {
+  content: "\00D7";
+}
+
+:is(#krepling_paymentgateway, .addcardmodel, .addchangedmodel, .krepling-block-checkout-content) .fa-star::before {
+  content: "\2605";
+}
+
+:is(#krepling_paymentgateway, .addcardmodel, .addchangedmodel, .krepling-block-checkout-content) .fa-star-o::before {
+  content: "\2606";
+}
+
+:is(#krepling_paymentgateway, .addcardmodel, .addchangedmodel, .krepling-block-checkout-content) .fa-plus::before {
+  content: "+";
+}
+
+:is(#krepling_paymentgateway, .addcardmodel, .addchangedmodel, .krepling-block-checkout-content) .fa-pencil::before {
+  content: "\270E";
+}
+
+:is(#krepling_paymentgateway, .addcardmodel, .addchangedmodel, .krepling-block-checkout-content) .fa-trash::before,
+:is(#krepling_paymentgateway, .addcardmodel, .addchangedmodel, .krepling-block-checkout-content) .fa-trash-o::before {
+  content: "\1F5D1";
+}
+
+:is(#krepling_paymentgateway, .addcardmodel, .addchangedmodel, .krepling-block-checkout-content) .fa-envelope-o::before {
+  content: "\2709";
+}
+
+:is(#krepling_paymentgateway, .addcardmodel, .addchangedmodel, .krepling-block-checkout-content) .fa-circle::before {
+  content: "\2022";
+}

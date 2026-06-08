@@ -1,0 +1,54 @@
+.krepling-apple-pay {
+  width: 100%;
+  margin-top: 12px;
+}
+
+.woocommerce ul.products li.product .krepling-apple-pay {
+  clear: both;
+}
+
+.woocommerce div.product .summary .krepling-apple-pay {
+  max-width: 100%;
+  margin-top: 16px;
+}
+
+.woocommerce .wc-proceed-to-checkout .krepling-apple-pay {
+  margin-top: 14px;
+}
+
+.krepling-apple-pay__native {
+  position: relative;
+  display: block;
+}
+
+.krepling-apple-pay__element {
+  display: block;
+  pointer-events: none;
+  --apple-pay-button-width: 100%;
+  --apple-pay-button-height: 48px;
+  --apple-pay-button-border-radius: 4px;
+  --apple-pay-button-padding: 0px;
+  --apple-pay-button-box-sizing: border-box;
+}
+
+.krepling-apple-pay__trigger {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.krepling-apple-pay__fallback {
+  width: 100%;
+}
+
+.krepling-apple-pay__status:empty {
+  display: none;
+}

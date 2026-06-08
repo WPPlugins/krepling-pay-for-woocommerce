@@ -64,9 +64,18 @@ function krepling_dispatch_migrated_action($requestAction)
         break;
 
     case 'changePhoneNumber':
-        $auth = krepling_require_checkout_authentication();
+        $auth = krepling_require_checkout_authentication([
+            'allow_missing_user_id' => true,
+            'context' => 'changePhoneNumber',
+        ]);
         $updatedPhone = krepling_request_digits('phone');
         $updatedCountryCode = krepling_request_string('countryCode');
+        $bearerToken = function_exists('krepling_gateway_change_phone_bearer_token')
+            ? krepling_gateway_change_phone_bearer_token()
+            : new WP_Error(
+                'krepling_missing_change_phone_bearer_token_helper',
+                'Unable to authenticate change-phone request.'
+            );
 
         if (!krepling_is_valid_phone_number($updatedPhone)) {
             krepling_validation_error('Enter your phone number');
@@ -76,16 +85,45 @@ function krepling_dispatch_migrated_action($requestAction)
             krepling_validation_error('Enter your country code');
         }
 
-        $upstream = krepling_service_private_upstream(
-            '/checkout/profile/change-phone/request-otp',
-            array(
-                'ID'           => $auth['user_id'],
-                'PhoneNumber'  => $updatedPhone,
-                'CountryCode'  => $updatedCountryCode,
-                'Resendsms'    => false,
-                'EmailAddress' => $auth['user_detail']->userVM->email,
-            )
+        $requestPayload = krepling_build_gateway_change_phone_request_payload(
+            $auth['user_id'],
+            $updatedPhone,
+            $updatedCountryCode,
+            $auth['native_user_id'] ?? '',
+            $auth['login_email'] ?? ''
         );
+        if (function_exists('krepling_debug_log')) {
+            krepling_debug_log('change_phone_number.request', [
+                'login_email' => $auth['login_email'],
+                'source' => 'gateway_shopper_profile',
+                'bearer_token_source' => 'merchant_services_token',
+                'bearer_token_present' => !is_wp_error($bearerToken) && trim((string) $bearerToken) !== '',
+                'bearer_token_error' => is_wp_error($bearerToken) ? $bearerToken->get_error_message() : '',
+                'native_user_id' => sanitize_text_field((string) ($auth['native_user_id'] ?? '')),
+                'customer_id' => sanitize_text_field((string) ($auth['customer_id'] ?? '')),
+                'request_payload' => $requestPayload,
+            ]);
+        }
+
+        $upstream = is_wp_error($bearerToken)
+            ? [
+                'status' => 502,
+                'message' => $bearerToken->get_error_message(),
+                '__http_status' => 502,
+            ]
+            : krepling_gateway_change_phone_upstream(
+                '/api/shopper/profile/change-phone/request-otp',
+                (string) $bearerToken,
+                $requestPayload,
+                'Unable to send phone verification code.'
+            );
+        if (function_exists('krepling_debug_log')) {
+            krepling_debug_log('change_phone_number.response', [
+                'login_email' => $auth['login_email'],
+                'source' => 'gateway_shopper_profile',
+                'upstream' => $upstream,
+            ]);
+        }
 
         $actionResponse = krepling_service_status_message_response(
             $upstream,
@@ -94,9 +132,19 @@ function krepling_dispatch_migrated_action($requestAction)
         break;
 
     case 'verifyOtpPhoneNumber':
+        $auth = krepling_require_checkout_authentication([
+            'allow_missing_user_id' => true,
+            'context' => 'verifyOtpPhoneNumber',
+        ]);
         $verifyPhone = krepling_request_digits('phone');
         $verifyPhoneOtp = krepling_request_digits('otp');
         $verifyPhoneCountryCode = krepling_request_string('countryCode');
+        $bearerToken = function_exists('krepling_gateway_change_phone_bearer_token')
+            ? krepling_gateway_change_phone_bearer_token()
+            : new WP_Error(
+                'krepling_missing_change_phone_bearer_token_helper',
+                'Unable to authenticate change-phone request.'
+            );
 
         if (!krepling_is_valid_phone_number($verifyPhone)) {
             krepling_validation_error('Enter your phone number');
@@ -110,14 +158,54 @@ function krepling_dispatch_migrated_action($requestAction)
             krepling_validation_error('Enter 6-digit code');
         }
 
-        $upstream = krepling_service_private_upstream(
-            '/checkout/profile/change-phone/verify-otp',
-            array(
-                'PhoneNumber' => $verifyPhone,
-                'OTP'         => (int) $verifyPhoneOtp,
-                'CountryCode' => $verifyPhoneCountryCode,
-            )
+        $requestPayload = krepling_build_gateway_change_phone_verify_payload(
+            $verifyPhone,
+            $verifyPhoneOtp,
+            $verifyPhoneCountryCode
         );
+        if (function_exists('krepling_debug_log')) {
+            krepling_debug_log('verify_phone_number.request', [
+                'login_email' => $auth['login_email'],
+                'source' => 'gateway_shopper_profile',
+                'bearer_token_source' => 'merchant_services_token',
+                'bearer_token_present' => !is_wp_error($bearerToken) && trim((string) $bearerToken) !== '',
+                'bearer_token_error' => is_wp_error($bearerToken) ? $bearerToken->get_error_message() : '',
+                'native_user_id' => sanitize_text_field((string) ($auth['native_user_id'] ?? '')),
+                'customer_id' => sanitize_text_field((string) ($auth['customer_id'] ?? '')),
+                'request_payload' => $requestPayload,
+            ]);
+        }
+
+        $upstream = is_wp_error($bearerToken)
+            ? [
+                'status' => 502,
+                'message' => $bearerToken->get_error_message(),
+                '__http_status' => 502,
+            ]
+            : krepling_gateway_change_phone_upstream(
+                '/api/shopper/profile/change-phone/verify-otp',
+                (string) $bearerToken,
+                $requestPayload,
+                'Phone verification failed.'
+            );
+        if (function_exists('krepling_debug_log')) {
+            krepling_debug_log('verify_phone_number.response', [
+                'login_email' => $auth['login_email'],
+                'source' => 'gateway_shopper_profile',
+                'upstream' => $upstream,
+            ]);
+        }
+
+        if (krepling_service_extract_status($upstream, 500) === 1) {
+            krepling_refresh_authenticated_user_detail_state($auth);
+            if (function_exists('krepling_merge_verified_phone_into_authenticated_state')) {
+                krepling_merge_verified_phone_into_authenticated_state(
+                    $verifyPhone,
+                    $verifyPhoneCountryCode,
+                    $auth['login_email'] ?? ''
+                );
+            }
+        }
 
         $actionResponse = krepling_service_status_message_response(
             $upstream,
@@ -127,7 +215,10 @@ function krepling_dispatch_migrated_action($requestAction)
 
     case 'logoutSelectedDevices':
         krepling_require_checkout_authentication();
-        $deviceIdArray = krepling_request_int_array('devices', 'GET');
+        $deviceIdArray = krepling_request_int_array('devices');
+        if (empty($deviceIdArray)) {
+            $deviceIdArray = krepling_request_int_array('devices', 'GET');
+        }
 
         if (empty($deviceIdArray)) {
             krepling_validation_error('Select at least one device.');
@@ -146,19 +237,57 @@ function krepling_dispatch_migrated_action($requestAction)
         break;
 
     case 'resend_smsOtp_action':
-        $auth = krepling_require_checkout_authentication();
+        $auth = krepling_require_checkout_authentication([
+            'allow_missing_user_id' => true,
+            'context' => 'resend_smsOtp_action',
+        ]);
         $userData = krepling_wc_session_user_detail();
+        $bearerToken = function_exists('krepling_gateway_change_phone_bearer_token')
+            ? krepling_gateway_change_phone_bearer_token()
+            : new WP_Error(
+                'krepling_missing_change_phone_bearer_token_helper',
+                'Unable to authenticate change-phone request.'
+            );
 
-        $upstream = krepling_service_private_upstream(
-            '/checkout/profile/change-phone/request-otp',
-            array(
-                'ID'           => $auth['user_id'],
-                'PhoneNumber'  => $userData->userVM->phone,
-                'CountryCode'  => $userData->userVM->countryCode,
-                'Resendsms'    => true,
-                'EmailAddress' => $userData->userVM->email,
-            )
+        $requestPayload = krepling_build_gateway_change_phone_request_payload(
+            $auth['user_id'],
+            isset($userData->userVM->phone) ? (string) $userData->userVM->phone : '',
+            isset($userData->userVM->countryCode) ? (string) $userData->userVM->countryCode : '',
+            $auth['native_user_id'] ?? '',
+            $auth['login_email'] ?? ''
         );
+        if (function_exists('krepling_debug_log')) {
+            krepling_debug_log('resend_phone_otp.request', [
+                'login_email' => $auth['login_email'],
+                'source' => 'gateway_shopper_profile',
+                'bearer_token_source' => 'merchant_services_token',
+                'bearer_token_present' => !is_wp_error($bearerToken) && trim((string) $bearerToken) !== '',
+                'bearer_token_error' => is_wp_error($bearerToken) ? $bearerToken->get_error_message() : '',
+                'native_user_id' => sanitize_text_field((string) ($auth['native_user_id'] ?? '')),
+                'customer_id' => sanitize_text_field((string) ($auth['customer_id'] ?? '')),
+                'request_payload' => $requestPayload,
+            ]);
+        }
+
+        $upstream = is_wp_error($bearerToken)
+            ? [
+                'status' => 502,
+                'message' => $bearerToken->get_error_message(),
+                '__http_status' => 502,
+            ]
+            : krepling_gateway_change_phone_upstream(
+                '/api/shopper/profile/change-phone/request-otp',
+                (string) $bearerToken,
+                $requestPayload,
+                'Unable to resend OTP.'
+            );
+        if (function_exists('krepling_debug_log')) {
+            krepling_debug_log('resend_phone_otp.response', [
+                'login_email' => $auth['login_email'],
+                'source' => 'gateway_shopper_profile',
+                'upstream' => $upstream,
+            ]);
+        }
 
         $actionResponse = krepling_service_status_message_response(
             $upstream,
@@ -195,7 +324,10 @@ function krepling_dispatch_migrated_action($requestAction)
 
     case 'thisDeviceWasMe':
         krepling_require_checkout_authentication();
-        $deviceIdArray = krepling_request_int_array('devices', 'GET');
+        $deviceIdArray = krepling_request_int_array('devices');
+        if (empty($deviceIdArray)) {
+            $deviceIdArray = krepling_request_int_array('devices', 'GET');
+        }
 
         if (empty($deviceIdArray)) {
             krepling_validation_error('Select at least one device.');

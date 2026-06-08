@@ -1,13 +1,6 @@
 <?php
 defined('ABSPATH') || exit;
 
-if (!function_exists('krepling_debug_log')) {
-    function krepling_debug_log($label, $data = null)
-    {
-        return;
-    }
-}
-
 if (!function_exists('krepling_mask_sensitive')) {
     function krepling_mask_sensitive($data)
     {
@@ -48,149 +41,35 @@ if (!function_exists('krepling_build_debug_curl')) {
     }
 }
 
+if (!function_exists('krepling_get_current_pending_order')) {
+    function krepling_get_current_pending_order()
+    {
+        $pendingOrderId = absint(krepling_wc_session_get('krepling_pending_order_id', 0));
 
-/**
- * Execute all the curl request
- *
- * @param $apiUrl       Api Url for curl request
- * @param $params       All required params for curl
- *
- * @return array
- */
-function krepling_post_curl_request($apiUrl, $params = null)
-{
-    $url = KREPLING_API_URL . $apiUrl;
-    $response = wp_remote_post(
-        $url,
-        array(
-            'method'  => 'POST',
-            'headers' => array(
-                'Content-Type' => 'application/json',
-            ),
-            'body'    => wp_json_encode($params, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-            'timeout' => 60,
-        )
-    );
-
-    return $response;
-}
-//end krepling_post_curl_request
-
-/**
- * Execute all the authentication required get and post curl request
- *
- * @param $apiUrl API Url for curl request
- * @param $params All required params for curl
- * @param $token  Bearer Token key used for authentication
- * @param $method API request method
- *
- * @return array
- */
-function krepling_authentication_post_request($apiUrl, $token, $method, $params = null)
-{
-    if ($method == 'POST') {
-        $response = wp_remote_post(
-            KREPLING_API_URL . $apiUrl,
-            array(
-            'method'      => $method,
-            'timeout'     => 45,
-            'redirection' => 5,
-            'httpversion' => '1.0',
-            'blocking'    => true,
-            'headers'     => array(
-                'Content-Type' => 'application/json',
-                'Authorization' => 'Bearer '.$token
-            ),
-            'body'        => json_encode($params, JSON_UNESCAPED_UNICODE)
-            )
-        );
-        if (is_wp_error($response)) {
-            return (object) [
-                'status' => 500,
-                'message' => $response->get_error_message(),
-            ];
+        if ($pendingOrderId <= 0) {
+            return null;
         }
 
-        $code = wp_remote_retrieve_response_code($response);
-        $body = wp_remote_retrieve_body($response);
-        krepling_log_api_response('Krepling Auth API', $apiUrl, $code, $body);
+        $pendingOrder = wc_get_order($pendingOrderId);
 
-        $response_data = json_decode($body);
-        if ($response_data === null) {
-            return (object) [
-                'status' => $code ?: 500,
-                'message' => 'Invalid or empty API response',
-                'raw_body' => $body,
-            ];
+        if (!($pendingOrder instanceof WC_Order)) {
+            krepling_wc_session_forget('krepling_pending_order_id');
+            return null;
         }
+
+        if ('krepling' !== $pendingOrder->get_payment_method()) {
+            krepling_wc_session_forget('krepling_pending_order_id');
+            return null;
+        }
+
+        if ($pendingOrder->is_paid() || !in_array($pendingOrder->get_status(), ['pending', 'failed'], true)) {
+            krepling_wc_session_forget('krepling_pending_order_id');
+            return null;
+        }
+
+        return $pendingOrder;
     }
-
-    if ($method == 'GET') {
-        $response = wp_remote_get(
-            KREPLING_API_URL . $apiUrl,
-            array(
-            'method'      => $method,
-            'timeout'     => 45,
-            'redirection' => 5,
-            'httpversion' => '1.0',
-            'blocking'    => true,
-            'headers'     => array(
-                'Content-Type' => 'application/json',
-                'Authorization' => 'Bearer '.$token
-            ))
-        );
-        if (is_wp_error($response)) {
-            return (object) [
-                'status' => 500,
-                'message' => $response->get_error_message(),
-            ];
-        }
-
-        $statusCode = wp_remote_retrieve_response_code($response);
-        $body = wp_remote_retrieve_body($response);
-        krepling_log_api_response('Krepling Auth API', $apiUrl, $statusCode, $body);
-
-        $response_body = json_decode($body);
-        if ($response_body === null) {
-            return (object) [
-                'status' => $statusCode ?: 500,
-                'message' => 'Invalid or empty API response',
-                'raw_body' => $body,
-            ];
-        }
-        if (!empty(strpos($apiUrl, 'GetUserDetails'))) {
-            $response_data = ['statusCode' => $statusCode, 'responseData' => $response_body];
-        } else {
-            $response_data = $response_body;
-        }
-    }
-    return $response_data;
 }
-//end krepling_authentication_post_request
-
-/**
- * Execute all the get curl request
- *
- * @param $apiUrl Api Url for curl request
- *
- * @return array
- */
-function krepling_get_curl_request($apiUrl)
-{
-    $response = wp_remote_get(
-        KREPLING_API_URL . $apiUrl,
-        array(
-        'method'      => 'GET',
-        'timeout'     => 45,
-        'redirection' => 5,
-        'httpversion' => '1.0',
-        'blocking'    => true,
-        'headers'     => array()
-        )
-    );
-    return wp_remote_retrieve_body($response);
-}
-//end krepling_get_curl_request
 
 /**
  * Create Custom Order aftre payment done
@@ -199,7 +78,7 @@ function krepling_get_curl_request($apiUrl)
  *
  * @since 1.0.0
  */
-function krepling_create_custom_order($orderData)
+function krepling_Create_Custom_order($orderData)
 {
     foreach (WC()->cart->get_cart() as $cart_item) {
         $product_id[] = [
@@ -293,6 +172,9 @@ function krepling_create_custom_order($orderData)
     $order->set_payment_method('krepling');
     $order->set_payment_method_title('Krepling Payment Gateway');
     $order->set_customer_id(get_current_user_id());
+    if (!empty($orderData['currency'])) {
+        $order->set_currency(strtoupper(sanitize_text_field((string) $orderData['currency'])));
+    }
     $order->calculate_totals();
     $order->update_meta_data('_krepling_cart_hash', WC()->cart ? WC()->cart->get_cart_hash() : '');
     $order->update_meta_data('_krepling_order_payload_hash', md5(wp_json_encode($orderData)));
@@ -309,13 +191,16 @@ function krepling_create_custom_order($orderData)
     ];
     return $orderData;
 }
-//end krepling_create_custom_order
+//end krepling_Create_Custom_order
 
-function krepling_get_or_create_pending_order($orderData)
+function krepling_Get_Or_Create_Pending_Order($orderData)
 {
     $pendingOrderId = absint(krepling_wc_session_get('krepling_pending_order_id', 0));
     $currentCartHash = WC()->cart ? WC()->cart->get_cart_hash() : '';
     $currentPayloadHash = md5(wp_json_encode($orderData));
+    $expectedCurrency = !empty($orderData['currency'])
+        ? strtoupper(sanitize_text_field((string) $orderData['currency']))
+        : '';
 
     if ($pendingOrderId > 0) {
         $pendingOrder = wc_get_order($pendingOrderId);
@@ -323,6 +208,10 @@ function krepling_get_or_create_pending_order($orderData)
             $pendingOrder instanceof WC_Order &&
             'krepling' === $pendingOrder->get_payment_method() &&
             'pending' === $pendingOrder->get_status() &&
+            (
+                $expectedCurrency === '' ||
+                strtoupper((string) $pendingOrder->get_currency()) === $expectedCurrency
+            ) &&
             $pendingOrder->get_meta('_krepling_cart_hash', true) === $currentCartHash &&
             $pendingOrder->get_meta('_krepling_order_payload_hash', true) === $currentPayloadHash
         ) {
@@ -336,13 +225,13 @@ function krepling_get_or_create_pending_order($orderData)
         krepling_wc_session_forget('krepling_pending_order_id');
     }
 
-    $createdOrder = krepling_create_custom_order($orderData);
+    $createdOrder = krepling_Create_Custom_order($orderData);
     krepling_wc_session_set('krepling_pending_order_id', $createdOrder['orderId']);
 
     return $createdOrder;
 }
 
-function krepling_confirm_order_payment($orderId, $orderNote = '')
+function krepling_Confirm_Order_Payment($orderId, $orderNote = '')
 {
     $order = wc_get_order(absint($orderId));
     if (!($order instanceof WC_Order)) {
@@ -410,9 +299,9 @@ function krepling_get_state_name($country, $state)
  *
  * @return array
  */
-function krepling_get_device_data($apiUrl)
+function krepling_Get_Device_Data($apiUrl)
 {
     $response = wp_remote_get($apiUrl);
     return wp_remote_retrieve_body($response);
 }
-//end krepling_get_device_data
+//end krepling_Get_Device_Data

@@ -1,0 +1,11 @@
+{
+    "name": "krepling-pay-for-woocommerce",
+    "private": true,
+    "scripts": {
+        "check:js": "node scripts/check-js-syntax.mjs",
+        "lint:js": "eslint --config dev-tools/eslint.config.cjs \"assets/js/**/*.js\""
+    },
+    "devDependencies": {
+        "eslint": "^8.57.1"
+    }
+}

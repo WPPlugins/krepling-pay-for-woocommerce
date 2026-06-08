@@ -1,13 +1,156 @@
 <?php
 defined('ABSPATH') || exit;
 
+if (!function_exists('krepling_prepare_legacy_authenticated_checkout_markup_response')) {
+    function krepling_prepare_legacy_authenticated_checkout_markup_response($context = 'checkout_auth_legacy_ajax')
+    {
+        if (
+            function_exists('krepling_refresh_authenticated_user_detail_state') &&
+            function_exists('krepling_wc_session_get') &&
+            function_exists('krepling_wc_session_login_email') &&
+            function_exists('krepling_wc_session_user_detail')
+        ) {
+            $sessionToken = trim((string) krepling_wc_session_get('token_info', ''));
+            $sessionLoginEmail = krepling_wc_session_login_email();
+            $sessionUserDetail = krepling_wc_session_user_detail();
+            $sessionUserId = function_exists('krepling_wc_session_user_id')
+                ? absint(krepling_wc_session_user_id())
+                : 0;
+
+            if (
+                $sessionToken !== '' &&
+                is_email($sessionLoginEmail) &&
+                is_object($sessionUserDetail)
+            ) {
+                $refreshAuth = [
+                    'token' => $sessionToken,
+                    'login_email' => $sessionLoginEmail,
+                    'user_detail' => $sessionUserDetail,
+                ];
+
+                if ($sessionUserId > 0) {
+                    $refreshAuth['user_id'] = $sessionUserId;
+                }
+
+                krepling_refresh_authenticated_user_detail_state($refreshAuth);
+            }
+        }
+
+        if (function_exists('krepling_new_legacy_checkout_maybe_attach_pending_address_for_authenticated_session')) {
+            krepling_new_legacy_checkout_maybe_attach_pending_address_for_authenticated_session(
+                $context . '_pending_address_finalize'
+            );
+        }
+
+        if (function_exists('krepling_normalize_user_detail_payment_methods')) {
+            $normalizedUserDetail = krepling_normalize_user_detail_payment_methods(
+                krepling_wc_session_user_detail(),
+                $context
+            );
+
+            if ($normalizedUserDetail) {
+                krepling_store_user_detail_state($normalizedUserDetail);
+            }
+        }
+
+        if (function_exists('krepling_regenerate_session_after_login')) {
+            krepling_regenerate_session_after_login();
+        }
+
+        if (!did_action('woocommerce_load_cart_from_session') && function_exists('wc_load_cart')) {
+            wc_load_cart();
+        }
+
+        if (function_exists('WC')) {
+            $woocommerce = WC();
+
+            if ($woocommerce) {
+                if ((!isset($woocommerce->session) || !is_object($woocommerce->session)) && method_exists($woocommerce, 'initialize_session')) {
+                    $woocommerce->initialize_session();
+                }
+
+                if ((!isset($woocommerce->cart) || !is_object($woocommerce->cart)) && method_exists($woocommerce, 'initialize_cart')) {
+                    $woocommerce->initialize_cart();
+                }
+
+                if (isset($woocommerce->cart) && is_object($woocommerce->cart) && method_exists($woocommerce->cart, 'get_cart')) {
+                    $woocommerce->cart->get_cart();
+                }
+            }
+        }
+
+        return krepling_json_response(array(
+            'status' => 1,
+            'html'   => function_exists('krepling_get_new_legacy_payment_markup')
+                ? krepling_get_new_legacy_payment_markup()
+                : krepling_get_payment_markup(),
+        ));
+    }
+}
+
 function krepling_dispatch_auth_action($requestAction)
 {
-    global $krepling_api_keys, $krepling_count_product;
-
     $actionResponse = null;
 
     switch ($requestAction) {
+
+    case 'lookupSmartIdentifier':
+        $rawIdentifier = krepling_request_raw_string('identifier');
+        $normalizedHint = krepling_request_raw_string('normalized_identifier');
+        $countryIso2 = krepling_request_string('country_iso2');
+        $resolvedIdentifier = krepling_normalize_smart_identifier(
+            $rawIdentifier,
+            $normalizedHint,
+            $countryIso2
+        );
+
+        if (!$resolvedIdentifier) {
+            krepling_validation_error('Enter a valid email address or phone number');
+        }
+
+        $actionResponse = krepling_json_response(
+            krepling_lookup_smart_identifier($resolvedIdentifier)
+        );
+        break;
+
+    case 'sendSmartIdentifierOtp':
+        $rawIdentifier = krepling_request_raw_string('identifier');
+        $normalizedHint = krepling_request_raw_string('normalized_identifier');
+        $countryIso2 = krepling_request_string('country_iso2');
+        $requestedChannel = krepling_normalize_smart_identifier_channel(
+            krepling_request_string('requested_channel')
+        );
+        $resolvedIdentifier = krepling_normalize_smart_identifier(
+            $rawIdentifier,
+            $normalizedHint,
+            $countryIso2
+        );
+
+        if (!$resolvedIdentifier) {
+            krepling_validation_error('Enter a valid email address or phone number');
+        }
+
+        if ($requestedChannel !== '') {
+            $resolvedIdentifier['requested_channel'] = $requestedChannel;
+        }
+
+        $actionResponse = krepling_json_response(
+            krepling_send_smart_identifier_otp($resolvedIdentifier)
+        );
+        break;
+
+    case 'verifySmartIdentifierOtp':
+        $otpValue = krepling_request_digits('otp');
+        $browserName = krepling_validate_browser_name(krepling_request_string('browser_name'));
+
+        if (!krepling_is_valid_otp($otpValue)) {
+            krepling_validation_error('Enter 6-digit code');
+        }
+
+        $actionResponse = krepling_json_response(
+            krepling_verify_smart_identifier_otp($otpValue, $browserName)
+        );
+        break;
 
     case 'getSignupEmailOtp':
         $signupEmail = krepling_request_email('email');
@@ -69,26 +212,64 @@ function krepling_dispatch_auth_action($requestAction)
 
     case 'newUserSignup':
         $signupValidationExtra = ['card_details_status' => 1];
-        krepling_validate_wc_checkout_required_order_fields($signupValidationExtra);
+        krepling_validate_wc_checkout_required_order_fields($signupValidationExtra, ['require_phone' => false]);
         $signupEmail = krepling_request_email('email');
         $signupPhone = krepling_request_digits('mobile');
         $signupCountryCode = krepling_request_string('countryCode');
+        $signupIdentifierType = krepling_request_string('identifier_type');
+        $signupNormalizedIdentifier = krepling_request_raw_string('normalized_identifier');
+        $signupIdentifierCountryIso2 = krepling_request_string('country_iso2');
+        $signupIdentifierDialCode = krepling_request_string('identifier_dial_code');
         $rememberEmail = krepling_request_bool('is_checked');
         $isSameBillingShipping = krepling_request_bool('is_sameBillingShipping');
         $companyName = krepling_request_string('companyName');
         $productCartName = krepling_request_string('productCartName');
-        $cartAmounts = krepling_current_cart_amounts();
+        $cartAmounts = function_exists('krepling_current_charge_amounts')
+            ? krepling_current_charge_amounts()
+            : krepling_current_cart_amounts();
+        $chargeCurrency = function_exists('krepling_current_charge_currency')
+            ? krepling_current_charge_currency()
+            : strtoupper((string) get_woocommerce_currency());
+        $signupIdentifier = krepling_validate_account_identifier_state(
+            krepling_resolve_account_identifier_state(
+                $signupEmail,
+                $signupPhone,
+                $signupIdentifierDialCode !== '' ? $signupIdentifierDialCode : $signupCountryCode,
+                $signupIdentifierType,
+                $signupNormalizedIdentifier,
+                $signupIdentifierCountryIso2
+            ),
+            $signupValidationExtra
+        );
 
-        if (!krepling_is_valid_email_address($signupEmail)) {
-            krepling_validation_error('Enter a valid email address', $signupValidationExtra);
+        $signupEmail = $signupIdentifier['email'];
+        $signupPhone = $signupIdentifier['phone'];
+        $signupCountryCode = $signupIdentifier['country_code'];
+
+        $checkoutEmail = krepling_request_email('billing_email');
+        if (!krepling_is_valid_email_address($checkoutEmail) && function_exists('WC')) {
+            $checkoutEmail = sanitize_email((string) WC()->customer->get_billing_email());
         }
 
-        if (!krepling_is_valid_phone_number($signupPhone)) {
-            krepling_validation_error('Enter a valid phone number', $signupValidationExtra);
+        $checkoutPhone = krepling_request_digits('billing_phone');
+        if ($checkoutPhone === '' && function_exists('WC')) {
+            $checkoutPhone = preg_replace('/\D+/', '', (string) WC()->customer->get_billing_phone());
         }
 
-        if (!krepling_is_valid_country_dial_code($signupCountryCode)) {
-            krepling_validation_error('Select your country code', $signupValidationExtra);
+        $checkoutBillingCountry = krepling_request_string('billing_country');
+        if ($checkoutBillingCountry === '' && function_exists('WC')) {
+            $checkoutBillingCountry = (string) WC()->customer->get_billing_country();
+        }
+
+        $checkoutCountryCode = krepling_country_dial_code_from_iso2($checkoutBillingCountry);
+        $checkoutFirstName = krepling_request_string('billing_first_name');
+        if ($checkoutFirstName === '' && function_exists('WC')) {
+            $checkoutFirstName = sanitize_text_field((string) WC()->customer->get_billing_first_name());
+        }
+
+        $checkoutLastName = krepling_request_string('billing_last_name');
+        if ($checkoutLastName === '' && function_exists('WC')) {
+            $checkoutLastName = sanitize_text_field((string) WC()->customer->get_billing_last_name());
         }
 
         if ($krepling_api_keys['hide_Address'] != 'yes') {
@@ -134,19 +315,6 @@ function krepling_dispatch_auth_action($requestAction)
             $signupValidationExtra
         );
 
-        $getCvvDetails = '/Checkout/GetCVVNumberMaskingandRegularExpression?cardType=' . $validatedCard['card_type'];
-        $cvvRes = json_decode(krepling_get_curl_request($getCvvDetails));
-        $payment_card_status = isset($cvvRes->status) ? (int) $cvvRes->status : 0;
-
-        if ($payment_card_status !== 1) {
-            $actionResponse = json_encode([
-                'status' => 422,
-                'message' => 'We accept only: Visa, American Express, MasterCard, Discover, JCB, Diners Club.',
-                'card_details_status' => $payment_card_status,
-            ]);
-            break;
-        }
-
         $encryptionKey = hash('sha256', (string) $krepling_api_keys['merchant_id'], true);
         $encryptData = static function ($plaintext, $key) {
             $ivLength = openssl_cipher_iv_length('AES-256-CBC');
@@ -155,11 +323,42 @@ function krepling_dispatch_auth_action($requestAction)
             return base64_encode($iv . $cipherText);
         };
 
-        $saveUserData = [
+        $nameParts = preg_split('/\s+/', trim((string) $fullName), 2);
+        $kreplingFirstName = sanitize_text_field((string) ($nameParts[0] ?? ''));
+        $kreplingLastName = sanitize_text_field((string) ($nameParts[1] ?? ''));
+        $saveUserFirstName = $kreplingFirstName !== '' ? $kreplingFirstName : $checkoutFirstName;
+        $saveUserLastName = $kreplingLastName !== '' ? $kreplingLastName : $checkoutLastName;
+
+        $accountIdentifierPayload = krepling_account_identifier_payload_fields($signupIdentifier);
+        $signupIdentifierType = (string) ($signupIdentifier['identifier_type'] ?? '');
+        $saveUserEmail = $signupIdentifierType === 'email' ? (string) $signupEmail : '';
+        if ($saveUserEmail === '' && krepling_is_valid_email_address($checkoutEmail)) {
+            $saveUserEmail = (string) $checkoutEmail;
+        }
+        $saveUserPhone = $signupIdentifierType === 'phone' ? (string) $signupPhone : '';
+        $saveUserCountryCode = $signupIdentifierType === 'phone' ? (string) $signupCountryCode : '';
+        $saveUserPhoneNumber = '';
+        if ($signupIdentifierType === 'phone') {
+            $saveUserPhoneNumber = trim((string) ($signupIdentifier['phone_e164'] ?? ''));
+
+            if (
+                $saveUserPhoneNumber === '' &&
+                $saveUserPhone !== '' &&
+                $saveUserCountryCode !== '' &&
+                function_exists('krepling_build_phone_e164')
+            ) {
+                $saveUserPhoneNumber = (string) krepling_build_phone_e164($saveUserPhone, $saveUserCountryCode);
+            }
+
+            if ($saveUserPhoneNumber === '' && $saveUserPhone !== '') {
+                $saveUserPhoneNumber = $saveUserPhone;
+            }
+        }
+        $legacySignupSnapshot = [
             "Id" => 0,
-            "EmailId" => $signupEmail,
-            "Phone" => $signupPhone,
-            "CountryCode" => $signupCountryCode,
+            "EmailId" => $saveUserEmail,
+            "Phone" => $saveUserPhone,
+            "CountryCode" => $saveUserCountryCode,
             "FullName" => $fullName,
             "CompanyFullName" => $companyName,
             "CardHolderName" => $validatedCard['card_holder_name'],
@@ -174,7 +373,7 @@ function krepling_dispatch_auth_action($requestAction)
             "Address" => "",
             "Address2" => "",
             "Email" => null,
-            "Currency" => krepling_wc_session_get('defaultCurrencyName'),
+            "Currency" => $chargeCurrency,
             "Amount" => (string) $cartAmounts['total'],
             "IsDefault" => false,
             "AddressId" => null,
@@ -211,38 +410,179 @@ function krepling_dispatch_auth_action($requestAction)
             "BillingCity" => $billingAddressData['city'],
             "BillingState" => $billingAddressData['state'],
             "BillingCountry" => $billingAddressData['country'],
-            "IsPhoneVerified" => false,
-            "IsEmailVerified" => false,
+            "IsPhoneVerified" => true,
+            "IsEmailVerified" => true,
             "PhoneSetDefault" => false,
             "EmailSetDefault" => false,
-            "CurrencySymbol" => krepling_wc_session_get('defaultCurrencySymbol')
+            "CurrencySymbol" => function_exists('krepling_checkout_source_currency_symbol')
+                ? krepling_checkout_source_currency_symbol()
+                : get_woocommerce_currency_symbol(),
+            "IdentifierType" => $accountIdentifierPayload['IdentifierType'] ?? null,
+            "Identifier" => $accountIdentifierPayload['Identifier'] ?? null,
+            "NormalizedIdentifier" => $accountIdentifierPayload['NormalizedIdentifier'] ?? null,
+            "PhoneE164" => $accountIdentifierPayload['PhoneE164'] ?? null,
+            "IdentifierCountryIso2" => $accountIdentifierPayload['IdentifierCountryIso2'] ?? null,
+            "CheckoutBillingFirstName" => $checkoutFirstName,
+            "CheckoutBillingLastName" => $checkoutLastName,
+            "CheckoutBillingEmail" => "",
+            "CheckoutBillingPhone" => "",
+            "CheckoutBillingCountry" => $checkoutBillingCountry,
+            "CheckoutCountryCode" => $checkoutCountryCode,
         ];
 
-        $saveNewUserUrl = '/Checkout/SaveNewUser';
+        $saveUserData = [
+            "Email" => $saveUserEmail,
+            "FirstName" => $saveUserFirstName,
+            "LastName" => $saveUserLastName,
+            "PhoneNumber" => $saveUserPhoneNumber,
+            "CountryCode" => $saveUserCountryCode,
+            "Password" => "",
+            "IsEmailVerified" => true,
+            "EmailVerificationToken" => "",
+            "Metadata" => [
+                "source" => "woocommerce_legacy_checkout",
+                "identifier_type" => (string) ($signupIdentifier['identifier_type'] ?? ''),
+                "normalized_identifier" => (string) ($signupIdentifier['normalized_identifier'] ?? ''),
+                "legacy_signup_payload" => $legacySignupSnapshot,
+            ],
+        ];
 
-        $response = krepling_post_curl_request($saveNewUserUrl, $saveUserData);
+        $saveNewUserUrl = '/checkout/signup/create-user';
+
+        krepling_debug_log('newUserSignup identifier_context', array(
+            'identifier_type' => (string) ($signupIdentifier['identifier_type'] ?? ''),
+            'normalized_identifier' => (string) ($signupIdentifier['normalized_identifier'] ?? ''),
+            'email' => (string) $signupEmail,
+            'phone' => (string) $signupPhone,
+            'country_code' => (string) $signupCountryCode,
+            'billing_email' => (string) $checkoutEmail,
+            'billing_phone' => (string) $checkoutPhone,
+            'billing_country' => (string) $checkoutBillingCountry,
+                'save_user_flags' => array(
+                    'IsEmailVerified' => !empty($saveUserData['IsEmailVerified']),
+                    'IsPhoneVerified' => !empty($legacySignupSnapshot['IsPhoneVerified']),
+                    'Email' => isset($saveUserData['Email']) ? (string) $saveUserData['Email'] : null,
+                    'PhoneNumber' => isset($saveUserData['PhoneNumber']) ? (string) $saveUserData['PhoneNumber'] : null,
+                    'EmailId' => isset($legacySignupSnapshot['EmailId']) ? (string) $legacySignupSnapshot['EmailId'] : null,
+                    'Phone' => isset($legacySignupSnapshot['Phone']) ? (string) $legacySignupSnapshot['Phone'] : null,
+                    'CountryCode' => isset($legacySignupSnapshot['CountryCode']) ? (string) $legacySignupSnapshot['CountryCode'] : null,
+                    'IdentifierType' => isset($legacySignupSnapshot['IdentifierType']) ? (string) $legacySignupSnapshot['IdentifierType'] : null,
+                    'Identifier' => isset($legacySignupSnapshot['Identifier']) ? (string) $legacySignupSnapshot['Identifier'] : null,
+                    'NormalizedIdentifier' => isset($legacySignupSnapshot['NormalizedIdentifier']) ? (string) $legacySignupSnapshot['NormalizedIdentifier'] : null,
+                ),
+        ));
+
+        krepling_debug_log('newUserSignup email_verification_token', array(
+            'EmailVerificationToken' => isset($saveUserData['EmailVerificationToken'])
+                ? $saveUserData['EmailVerificationToken']
+                : null,
+        ));
+        krepling_debug_log('newUserSignup saveUserData', krepling_mask_sensitive($saveUserData));
+        krepling_debug_log('newUserSignup request_endpoint', array(
+            'method' => 'POST',
+            'path' => $saveNewUserUrl,
+            'base' => function_exists('krepling_services_get_base') ? krepling_services_get_base() : '',
+            'has_authorization' => true,
+        ));
+
+        $response = krepling_services_json_request(
+            'POST',
+            $saveNewUserUrl,
+            $saveUserData,
+            true
+        );
 
         $decodedResponse = null;
         $responseCode = 500;
         $responseBody = '';
 
-        if (!is_wp_error($response)) {
+        if (is_wp_error($response)) {
+            krepling_debug_log('newUserSignup wp_error', array(
+                'message' => $response->get_error_message(),
+                'code'    => $response->get_error_code(),
+            ));
+        } else {
             $responseCode = wp_remote_retrieve_response_code($response);
             $responseBody = wp_remote_retrieve_body($response);
 
-            $decodedResponse = json_decode($responseBody);
+            krepling_debug_log('newUserSignup final_http_code', $responseCode);
+            krepling_debug_log('newUserSignup final_body', $responseBody);
+
+            $decodedResponse = json_decode($responseBody, true);
+            if (json_last_error() !== JSON_ERROR_NONE) {
+                krepling_debug_log('newUserSignup json_decode_error', json_last_error_msg());
+            }
         }
+
+        $decodedResponseData = array();
+        $decodedStatus = null;
+        $decodedMessage = '';
+
+        if (is_array($decodedResponse)) {
+            $decodedResponseData = isset($decodedResponse['data']) && is_array($decodedResponse['data'])
+                ? $decodedResponse['data']
+                : $decodedResponse;
+            $decodedStatus = isset($decodedResponseData['status'])
+                ? (int) $decodedResponseData['status']
+                : (isset($decodedResponse['status']) ? (int) $decodedResponse['status'] : null);
+            $decodedMessage = !empty($decodedResponseData['message'])
+                ? (string) $decodedResponseData['message']
+                : (!empty($decodedResponse['message']) ? (string) $decodedResponse['message'] : '');
+
+            if (
+                $decodedMessage === '' &&
+                !empty($decodedResponse['detail']) &&
+                is_array($decodedResponse['detail'])
+            ) {
+                $firstDetail = $decodedResponse['detail'][0] ?? null;
+                if (is_array($firstDetail)) {
+                    $detailLocation = '';
+                    if (!empty($firstDetail['loc']) && is_array($firstDetail['loc'])) {
+                        $detailLocation = implode('.', array_map('strval', $firstDetail['loc']));
+                    }
+
+                    $detailMessage = !empty($firstDetail['msg'])
+                        ? (string) $firstDetail['msg']
+                        : 'Request validation failed.';
+
+                    $decodedMessage = $detailLocation !== ''
+                        ? $detailLocation . ': ' . $detailMessage
+                        : $detailMessage;
+                }
+            }
+        }
+
+        krepling_debug_log('newUserSignup normalized_response', array(
+            'http_code' => (int) $responseCode,
+            'decoded_status' => $decodedStatus,
+            'decoded_message' => $decodedMessage,
+            'top_level_keys' => is_array($decodedResponse) ? array_keys($decodedResponse) : array(),
+            'data_keys' => is_array($decodedResponseData) ? array_keys($decodedResponseData) : array(),
+            'top_level_success' => is_array($decodedResponse) ? !empty($decodedResponse['success']) : false,
+            'data_success' => is_array($decodedResponseData) ? !empty($decodedResponseData['success']) : false,
+            'masked_response' => is_array($decodedResponse) ? krepling_mask_sensitive($decodedResponse) : null,
+        ));
 
         $apiSucceeded = (
-            is_object($decodedResponse) &&
-            isset($decodedResponse->status) &&
-            (int) $decodedResponse->status === 1
+            is_array($decodedResponse) &&
+            $responseCode >= 200 &&
+            $responseCode < 300 &&
+            (
+                $decodedStatus === null ||
+                in_array($decodedStatus, array(1, 200, 201), true) ||
+                !empty($decodedResponseData['success']) ||
+                !empty($decodedResponse['success'])
+            )
         );
 
-        if ($apiSucceeded && $rememberEmail) {
-            krepling_set_cookie('kp_user_email', $signupEmail, time() + (86400 * 14));
+        if ($apiSucceeded && $rememberEmail && krepling_is_valid_email_address($signupEmail)) {
+            krepling_set_cookie('krepling_user_email', $signupEmail, time() + (86400 * 14));
             krepling_clear_legacy_password_cookie();
         }
+
+        $orderEmail = $signupEmail !== '' ? $signupEmail : $checkoutEmail;
+        $orderPhone = $signupPhone !== '' ? $signupPhone : $checkoutPhone;
+        $orderCountryCode = $signupCountryCode !== '' ? $signupCountryCode : $checkoutCountryCode;
 
         $placeOrderData = [
             'deliveryAddress' => $shippingAddress['streetAddress1'],
@@ -257,38 +597,56 @@ function krepling_dispatch_auth_action($requestAction)
             'billingState' => $billingAddressData['state'],
             'billingCity' => $billingAddressData['city'],
             'billingCountry' => $billingAddressData['country'],
-            'email' => $signupEmail,
-            'phone_number' => $signupPhone,
-            'country_code' => $signupCountryCode,
+            'email' => $orderEmail,
+            'phone_number' => $orderPhone,
+            'country_code' => $orderCountryCode,
             'full_name' => $fullName
         ];
 
         $orderData = null;
         if ($apiSucceeded) {
-            $orderData = krepling_create_custom_order($placeOrderData);
+            $orderData = krepling_Create_Custom_order($placeOrderData);
+            krepling_debug_log('newUserSignup success_context', array(
+                'http_code' => (int) $responseCode,
+                'decoded_status' => $decodedStatus,
+                'decoded_message' => $decodedMessage,
+                'identifier_type' => (string) ($signupIdentifier['identifier_type'] ?? ''),
+                'normalized_identifier' => (string) ($signupIdentifier['normalized_identifier'] ?? ''),
+                'order_email' => $orderEmail,
+                'order_phone' => $orderPhone,
+                'thankyou_url' => isset($orderData['thankyou_url']) ? (string) $orderData['thankyou_url'] : null,
+            ));
         }
 
         if ($apiSucceeded) {
             $result = [
                 'status' => 1,
-                'message' => !empty($decodedResponse->message) ? $decodedResponse->message : 'Payment Successful',
+                'message' => $decodedMessage !== '' ? $decodedMessage : 'Payment Successful',
                 'card_details_status' => $payment_card_status,
                 'thankyou_url' => $orderData['thankyou_url'] ?? null
             ];
         } else {
+            krepling_debug_log('newUserSignup failure_context', array(
+                'http_code' => (int) $responseCode,
+                'decoded_status' => $decodedStatus,
+                'decoded_message' => $decodedMessage,
+                'identifier_type' => (string) ($signupIdentifier['identifier_type'] ?? ''),
+                'normalized_identifier' => (string) ($signupIdentifier['normalized_identifier'] ?? ''),
+                'IsEmailVerified' => !empty($saveUserData['IsEmailVerified']),
+                'IsPhoneVerified' => !empty($legacySignupSnapshot['IsPhoneVerified']),
+            ));
+
             $result = [
-                'status' => is_object($decodedResponse) && isset($decodedResponse->status)
-                    ? (int) $decodedResponse->status
-                    : ($responseCode ?: 500),
-                'message' => is_object($decodedResponse) && !empty($decodedResponse->message)
-                    ? $decodedResponse->message
+                'status' => $decodedStatus !== null ? $decodedStatus : ($responseCode ?: 500),
+                'message' => $decodedMessage !== ''
+                    ? $decodedMessage
                     : (!empty($responseBody) ? $responseBody : 'Payment failed'),
                 'card_details_status' => $payment_card_status,
                 'thankyou_url' => null
             ];
         }
 
-        $actionResponse = json_encode($result);
+        $actionResponse = krepling_json_response($result);
         break;
 
     // login API
@@ -305,7 +663,7 @@ function krepling_dispatch_auth_action($requestAction)
             krepling_validation_error('Enter your password');
         }
 
-        $device_json = krepling_get_device_data(KREPLING_IP_ADDRESS_API);
+        $device_json = krepling_Get_Device_Data(KREPLING_IP_ADDRESS_API);
         $device_data = json_decode($device_json);
 
         $localIP = getHostByName(getHostName());
@@ -356,7 +714,7 @@ function krepling_dispatch_auth_action($requestAction)
 
     case 'userLogout':
         krepling_destroy_current_session();
-        $actionResponse = json_encode(array(
+        $actionResponse = krepling_json_response(array(
             'status'  => 1,
             'message' => "You've been signed out",
         ));
@@ -383,16 +741,78 @@ function krepling_dispatch_auth_action($requestAction)
                 krepling_store_user_detail_state($userDetailObject);
             }
 
+            $frontendUserDetail = krepling_wc_session_user_detail();
+            if (function_exists('krepling_normalize_user_detail_payment_methods')) {
+                $frontendUserDetail = krepling_normalize_user_detail_payment_methods(
+                    $frontendUserDetail,
+                    'checkout_auth_ajax'
+                );
+            }
+
             $actionResponse = krepling_json_response(array(
                 'status'   => 200,
-                'userData' => krepling_wc_session_user_detail(),
+                'userData' => $frontendUserDetail,
             ));
         } else {
+            $status = isset($upstream['status']) ? (int) $upstream['status'] : 440;
+
+            if (in_array($status, [401, 440], true)) {
+                krepling_destroy_current_session();
+            }
+
             $actionResponse = krepling_json_response(array(
-                'status'  => isset($upstream['status']) ? (int) $upstream['status'] : 440,
+                'status'  => $status,
                 'message' => !empty($upstream['message'])
                     ? $upstream['message']
                     : 'You took too long on your account. Please sign in again',
+            ));
+        }
+        break;
+
+    case 'getSessionAuthenticatedMarkup':
+        krepling_require_checkout_authentication();
+
+        $actionResponse = krepling_prepare_legacy_authenticated_checkout_markup_response(
+            'checkout_auth_session_ajax'
+        );
+        break;
+
+    case 'getLegacyAuthenticatedMarkup':
+        $auth = krepling_require_checkout_authentication();
+
+        $upstream = krepling_service_private_upstream(
+            '/account/user-details',
+            array(
+                'Email'     => $auth['login_email'],
+                'UserToken' => $auth['token'],
+            )
+        );
+
+        if (
+            isset($upstream['status']) &&
+            (int) $upstream['status'] === 200 &&
+            !empty($upstream['user_detail'])
+        ) {
+            $userDetailObject = json_decode(wp_json_encode($upstream['user_detail']));
+            if ($userDetailObject) {
+                krepling_store_user_detail_state($userDetailObject);
+            }
+
+            $actionResponse = krepling_prepare_legacy_authenticated_checkout_markup_response(
+                'checkout_auth_legacy_ajax'
+            );
+        } else {
+            $status = isset($upstream['status']) ? (int) $upstream['status'] : 440;
+
+            if (in_array($status, [401, 440], true)) {
+                krepling_destroy_current_session();
+            }
+
+            $actionResponse = krepling_json_response(array(
+                'status'  => $status,
+                'message' => !empty($upstream['message'])
+                    ? $upstream['message']
+                    : 'Unable to load your saved checkout details.',
             ));
         }
         break;

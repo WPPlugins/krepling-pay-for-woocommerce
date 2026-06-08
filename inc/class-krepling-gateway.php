@@ -1,0 +1,529 @@
+<?php
+
+defined('ABSPATH') || exit;
+
+class WC_Krepling_Gateway extends WC_Payment_Gateway
+{
+    /**
+     * Merchant identifier configured for the gateway.
+     *
+     * @var string
+     */
+    public $merchant_key = '';
+
+    /**
+     * Secret identifier configured for the gateway.
+     *
+     * @var string
+     */
+    public $secret_key = '';
+
+    /**
+     * Constructor for initializing the payment gateway.
+     */
+    public function __construct()
+    {
+        $this->id = 'krepling';
+        $this->icon = '';
+        $this->has_fields = true;
+        $this->method_title = __('Krepling Pay', 'krepling-pay-for-woocommerce');
+        $this->method_description = __(
+            "Enable fast and secure transactions with Krepling's customer friendly checkout. Store payment information safely for card-not-present transactions.",
+            'krepling-pay-for-woocommerce'
+        );
+        $this->supports = function_exists('krepling_get_gateway_supports')
+            ? krepling_get_gateway_supports()
+            : ['products'];
+        $this->init_form_fields();
+        $this->init_settings();
+        $this->enabled = $this->get_option('enabled');
+        $this->title = krepling_normalize_gateway_title($this->get_option('title'));
+        $this->merchant_key = $this->get_option('merchant_id');
+        $this->secret_key = $this->get_option('secret_id');
+    }
+
+    public function init_form_fields()
+    {
+        $this->form_fields = array(
+            'enabled' => array(
+                'title'   => __('Enable/Disable', 'krepling-pay-for-woocommerce'),
+                'label'   => __('Enable Krepling Pay', 'krepling-pay-for-woocommerce'),
+                'type'    => 'checkbox',
+                'default' => 'no',
+            ),
+            'title' => array(
+                'title'       => __('Title', 'krepling-pay-for-woocommerce'),
+                'type'        => 'text',
+                'description' => __('This controls the title which the user sees during checkout.', 'krepling-pay-for-woocommerce'),
+                'default'     => __('Krepling Pay', 'krepling-pay-for-woocommerce'),
+                'desc_tip'    => true,
+            ),
+            'merchant_id' => array(
+                'title'       => __('Merchant Id *', 'krepling-pay-for-woocommerce'),
+                'type'        => 'text',
+                'description' => __('This merchant id is required before use this payment method.', 'krepling-pay-for-woocommerce'),
+            ),
+            'secret_id' => array(
+                'title'       => __('Secret Id *', 'krepling-pay-for-woocommerce'),
+                'type'        => 'text',
+                'description' => __('This secret id is required before use this payment method.', 'krepling-pay-for-woocommerce'),
+            ),
+            'hide_Address' => array(
+                'title'   => __('Hide Address', 'krepling-pay-for-woocommerce'),
+                'type'    => 'checkbox',
+                'default' => 'no',
+            ),
+            'only_checkout_payment_method' => array(
+                'title'       => __('Checkout Payment Options', 'krepling-pay-for-woocommerce'),
+                'label'       => __('Make Krepling the only payment method at checkout', 'krepling-pay-for-woocommerce'),
+                'type'        => 'checkbox',
+                'default'     => 'no',
+                'description' => __('When enabled, customers will only see Krepling as the payment option during checkout while Krepling is available.', 'krepling-pay-for-woocommerce'),
+                'desc_tip'    => true,
+            ),
+            'express_checkout_enabled' => array(
+                'title'       => __('Apple Pay Express Button', 'krepling-pay-for-woocommerce'),
+                'label'       => __('Enable Apple Pay express checkout button', 'krepling-pay-for-woocommerce'),
+                'type'        => 'checkbox',
+                'default'     => 'yes',
+                'description' => __('Show the Apple Pay button on the shop, product, cart, and supported block-based express checkout areas.', 'krepling-pay-for-woocommerce'),
+                'desc_tip'    => true,
+            ),
+            'plugin-btn-color' => array(
+                'title'       => __('Button Color', 'krepling-pay-for-woocommerce'),
+                'type'        => 'text',
+                'default'     => '#7700e2',
+                'description' => __('Default button color - #7700e2', 'krepling-pay-for-woocommerce'),
+                'desc_tip'    => true,
+            ),
+            'plugin-bg-color' => array(
+                'title'       => __('Background Color', 'krepling-pay-for-woocommerce'),
+                'type'        => 'text',
+                'default'     => '#ffffff',
+                'description' => __('Default background color - #ffffff', 'krepling-pay-for-woocommerce'),
+                'desc_tip'    => true,
+            ),
+            'plugin-text-color' => array(
+                'title'       => __('Text Color', 'krepling-pay-for-woocommerce'),
+                'type'        => 'text',
+                'default'     => '#000000',
+                'description' => __('Default text color - #000000', 'krepling-pay-for-woocommerce'),
+                'desc_tip'    => true,
+            ),
+            'plugin-input-color' => array(
+                'title'       => __('Input Field Color', 'krepling-pay-for-woocommerce'),
+                'type'        => 'text',
+                'default'     => '#efefef',
+                'description' => __('Default input field color - #efefef', 'krepling-pay-for-woocommerce'),
+                'desc_tip'    => true,
+            ),
+            'plugin_logo' => array(
+                'title'       => __('Plugin Logo', 'krepling-pay-for-woocommerce'),
+                'type'        => 'file',
+                'description' => __('[Allow extensions only - jpg, jpeg, png, svg, webp]', 'krepling-pay-for-woocommerce'),
+                'desc_tip'    => true,
+            ),
+        );
+    }
+
+    public function validate_merchant_id_field($key, $value)
+    {
+        if (empty($value)) {
+            WC_Admin_Settings::add_error('The merchant id is required.');
+            $value = '';
+        }
+
+        return $value;
+    }
+
+    public function validate_secret_id_field($key, $value)
+    {
+        if (empty($value)) {
+            WC_Admin_Settings::add_error('The secret id is required.');
+            $value = '';
+        }
+
+        return $value;
+    }
+
+    public function krepling_admin_style()
+    {
+        wp_enqueue_style(
+            'krepling_admin_style',
+            KREPLING_PLUGIN_URL . 'assets/css/krepling-admin-style.css',
+            [],
+            file_exists(KREPLING_PLUGIN_DIR . 'assets/css/krepling-admin-style.css')
+                ? filemtime(KREPLING_PLUGIN_DIR . 'assets/css/krepling-admin-style.css')
+                : KREPLING_PLUGIN_VERSION
+        );
+    }
+
+    public function krepling_admin_scripts()
+    {
+        wp_enqueue_style('wp-color-picker');
+        wp_enqueue_script('wp-color-picker');
+
+        wp_enqueue_script(
+            'krepling-admin-color-picker-init',
+            KREPLING_PLUGIN_URL . 'assets/js/admin-color-picker-init.js',
+            ['wp-color-picker'],
+            file_exists(KREPLING_PLUGIN_DIR . 'assets/js/admin-color-picker-init.js')
+                ? filemtime(KREPLING_PLUGIN_DIR . 'assets/js/admin-color-picker-init.js')
+                : KREPLING_PLUGIN_VERSION,
+            true
+        );
+    }
+
+    public function payment_fields()
+    {
+        if (!empty($this->merchant_key) && !empty($this->secret_key)) {
+            // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Safe HTML generated by internal template helper.
+            echo krepling_get_payment_markup();
+        } else {
+            echo wp_kses_post(
+                sprintf(
+                    '<i class="card_details_error">%s</i>',
+                    esc_html__(
+                        'Kindly check all the required payment configuration details in admin before using this method.',
+                        'krepling-pay-for-woocommerce'
+                    )
+                )
+            );
+        }
+    }
+
+    public function payment_scripts()
+    {
+        if ('no' === $this->enabled) {
+            return;
+        }
+
+        if (
+            function_exists('krepling_new_legacy_checkout_should_boot') &&
+            krepling_new_legacy_checkout_should_boot()
+        ) {
+            return;
+        }
+
+        if (is_checkout()) {
+            krepling_block_checkout_enqueue_style();
+            wp_add_inline_style('krepling-blocks-style', krepling_get_dynamic_css_vars());
+
+            $icon_relative_path = krepling_block_checkout_css_relative_path('krepling-icons.css');
+            wp_enqueue_style(
+                'krepling-icons',
+                KREPLING_PLUGIN_URL . $icon_relative_path,
+                ['krepling-blocks-style'],
+                krepling_block_checkout_asset_version($icon_relative_path)
+            );
+        }
+    }
+
+    public function validate_fields()
+    {
+        $changePaymentTargetOrder = function_exists('krepling_subscriptions_get_change_payment_target_order')
+            ? krepling_subscriptions_get_change_payment_target_order()
+            : null;
+        $payOrder = function_exists('krepling_subscriptions_get_current_pay_order')
+            ? krepling_subscriptions_get_current_pay_order()
+            : null;
+        if (!($payOrder instanceof WC_Order) && $changePaymentTargetOrder instanceof WC_Order) {
+            $payOrder = $changePaymentTargetOrder;
+        }
+        $isSubscriptionPayOrder = $payOrder instanceof WC_Order &&
+            function_exists('krepling_subscriptions_should_process_order') &&
+            krepling_subscriptions_should_process_order($payOrder);
+        $isSubscriptionChangePayment = $changePaymentTargetOrder instanceof WC_Order || (
+            function_exists('krepling_subscriptions_is_change_payment_page') &&
+            krepling_subscriptions_is_change_payment_page($payOrder)
+        );
+        $pendingKreplingOrder = function_exists('krepling_get_current_pending_order')
+            ? krepling_get_current_pending_order()
+            : null;
+
+        if (function_exists('krepling_checkout_debug_log')) {
+            $requestMethod = isset($_SERVER['REQUEST_METHOD']) && !is_array($_SERVER['REQUEST_METHOD'])
+                ? strtoupper(sanitize_text_field(wp_unslash((string) $_SERVER['REQUEST_METHOD'])))
+                : '';
+            $requestUri = isset($_SERVER['REQUEST_URI']) && !is_array($_SERVER['REQUEST_URI'])
+                ? sanitize_text_field(wp_unslash((string) $_SERVER['REQUEST_URI']))
+                : '';
+
+            // phpcs:disable WordPress.Security.NonceVerification.Missing -- Read-only request inspection for checkout debug logging.
+            krepling_checkout_debug_log('validate_fields.context', [
+                'request_method' => $requestMethod,
+                'request_uri' => $requestUri,
+                'cart_empty' => !WC()->cart || WC()->cart->is_empty(),
+                'pay_order_id' => $payOrder instanceof WC_Order ? $payOrder->get_id() : 0,
+                'is_subscription_pay_order' => $isSubscriptionPayOrder,
+                'is_subscription_change_payment' => $isSubscriptionChangePayment,
+                'pending_order_id' => $pendingKreplingOrder instanceof WC_Order ? $pendingKreplingOrder->get_id() : 0,
+                'posted_payment_method' => isset($_POST['payment_method']) && !is_array($_POST['payment_method'])
+                    ? sanitize_text_field(wp_unslash((string) $_POST['payment_method']))
+                    : '',
+                'posted_wc_token_selector' => isset($_POST['wc-krepling-payment-token']) && !is_array($_POST['wc-krepling-payment-token'])
+                    ? sanitize_text_field(wp_unslash((string) $_POST['wc-krepling-payment-token']))
+                    : '',
+                'posted_woocommerce_change_payment' => isset($_POST['woocommerce_change_payment']) && !is_array($_POST['woocommerce_change_payment'])
+                    ? absint(wp_unslash((string) $_POST['woocommerce_change_payment']))
+                    : 0,
+                'has_woocommerce_pay_post' => isset($_POST['woocommerce_pay']),
+                'has_woocommerce_pay_nonce_post' => isset($_POST['woocommerce-pay-nonce']),
+                'has_wcsnonce_post' => isset($_POST['_wcsnonce']),
+                'has_wpnonce_post' => isset($_POST['_wpnonce']),
+            ]);
+            // phpcs:enable WordPress.Security.NonceVerification.Missing
+        }
+
+        if ((!WC()->cart || WC()->cart->is_empty()) && !$isSubscriptionPayOrder && !$isSubscriptionChangePayment) {
+            if ($pendingKreplingOrder instanceof WC_Order) {
+                $retryMessage = sprintf(
+                    /* translators: %s: payment page URL for the pending WooCommerce order. */
+                    __('Your previous Krepling payment attempt is still pending. Please complete payment from <a href="%s">the order payment page</a>.', 'krepling-pay-for-woocommerce'),
+                    esc_url($pendingKreplingOrder->get_checkout_payment_url())
+                );
+                wc_add_notice(wp_kses_post($retryMessage), 'error');
+            } else {
+                wc_add_notice(esc_html__('Your cart is empty.', 'krepling-pay-for-woocommerce'), 'error');
+            }
+            return false;
+        }
+
+        $merchant_id = trim((string) $this->get_option('merchant_id'));
+        $secret_id = trim((string) $this->get_option('secret_id'));
+
+        if ($merchant_id === '' || $secret_id === '') {
+            wc_add_notice(esc_html__('Krepling payment is not configured correctly. Please contact the store administrator.', 'krepling-pay-for-woocommerce'), 'error');
+            return false;
+        }
+
+        return true;
+    }
+
+    public function process_payment($order_id)
+    {
+        $order = wc_get_order($order_id);
+
+        if (!($order instanceof WC_Order)) {
+            wc_add_notice(esc_html__('Unable to start Krepling checkout. Please try again.', 'krepling-pay-for-woocommerce'), 'error');
+            return [
+                'result' => 'failure',
+            ];
+        }
+
+        if (function_exists('krepling_checkout_debug_log')) {
+            // phpcs:disable WordPress.Security.NonceVerification.Missing -- Read-only request inspection for checkout debug logging.
+            krepling_checkout_debug_log('process_payment.entry', [
+                'order_id' => $order->get_id(),
+                'order_status' => $order->get_status(),
+                'order_total' => wc_format_decimal((string) $order->get_total(), 2),
+                'order_needs_payment' => $order->needs_payment(),
+                'cart_empty' => !WC()->cart || WC()->cart->is_empty(),
+                'is_checkout_pay_page' => function_exists('is_checkout_pay_page') ? (bool) is_checkout_pay_page() : false,
+                'is_subscription_order' => function_exists('krepling_subscriptions_should_process_order')
+                    ? krepling_subscriptions_should_process_order($order)
+                    : false,
+                'is_subscription_change_payment' => function_exists('krepling_subscriptions_is_change_payment_page')
+                    ? krepling_subscriptions_is_change_payment_page($order)
+                    : false,
+                'posted_payment_method' => isset($_POST['payment_method']) && !is_array($_POST['payment_method'])
+                    ? sanitize_text_field(wp_unslash((string) $_POST['payment_method']))
+                    : '',
+                'posted_wc_token_selector' => isset($_POST['wc-krepling-payment-token']) && !is_array($_POST['wc-krepling-payment-token'])
+                    ? sanitize_text_field(wp_unslash((string) $_POST['wc-krepling-payment-token']))
+                    : '',
+                'posted_woocommerce_change_payment' => isset($_POST['woocommerce_change_payment']) && !is_array($_POST['woocommerce_change_payment'])
+                    ? absint(wp_unslash((string) $_POST['woocommerce_change_payment']))
+                    : 0,
+                'has_woocommerce_pay_post' => isset($_POST['woocommerce_pay']),
+                'has_woocommerce_pay_nonce_post' => isset($_POST['woocommerce-pay-nonce']),
+                'has_wcsnonce_post' => isset($_POST['_wcsnonce']),
+            ]);
+            // phpcs:enable WordPress.Security.NonceVerification.Missing
+        }
+
+        if (
+            function_exists('krepling_subscriptions_should_process_order') &&
+            krepling_subscriptions_should_process_order($order)
+        ) {
+            return krepling_subscriptions_process_payment($this, $order);
+        }
+
+        if ((float) $order->get_total() <= 0) {
+            $order->payment_complete();
+
+            return [
+                'result' => 'success',
+                'redirect' => $this->get_return_url($order),
+            ];
+        }
+
+        $order->update_status('pending', __('Awaiting confirmed Krepling payment response.', 'krepling-pay-for-woocommerce'));
+
+        return [
+            'result' => 'success',
+            'redirect' => wc_get_checkout_url(),
+        ];
+    }
+
+    public function webhook()
+    {
+    }
+
+    public function process_admin_options()
+    {
+        check_admin_referer('woocommerce-settings');
+
+        if (!current_user_can('manage_woocommerce')) {
+            return false;
+        }
+
+        if (
+            // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Upload payload is validated in upload_krepling_logo() after WooCommerce settings nonce verification above.
+            isset($_FILES['woocommerce_krepling_plugin_logo']) &&
+            // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Upload payload is validated in upload_krepling_logo() after WooCommerce settings nonce verification above.
+            is_array($_FILES['woocommerce_krepling_plugin_logo']) &&
+            // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Upload payload is validated in upload_krepling_logo() after WooCommerce settings nonce verification above.
+            !empty($_FILES['woocommerce_krepling_plugin_logo']['name'])
+        ) {
+            $this->upload_krepling_logo();
+        }
+        $delete_image = false;
+        if (isset($_POST['delete_image']) && !is_array($_POST['delete_image'])) {
+            $delete_image = wc_string_to_bool(sanitize_text_field(wp_unslash($_POST['delete_image'])));
+        }
+
+        if ($delete_image) {
+            delete_option('woocommerce_krepling_logo');
+        }
+
+        return parent::process_admin_options();
+    }
+
+    public function upload_krepling_logo()
+    {
+        require_once ABSPATH . 'wp-admin/includes/image.php';
+        require_once ABSPATH . 'wp-admin/includes/file.php';
+        require_once ABSPATH . 'wp-admin/includes/media.php';
+
+        // phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Upload payload is validated field-by-field below after WooCommerce settings nonce verification in process_admin_options().
+        if (empty($_FILES['woocommerce_krepling_plugin_logo']) || !is_array($_FILES['woocommerce_krepling_plugin_logo'])) {
+            WC_Admin_Settings::add_error('No file was uploaded.');
+            return;
+        }
+
+        // phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Upload payload is validated field-by-field below after WooCommerce settings nonce verification in process_admin_options().
+        $uploaded_file = $_FILES['woocommerce_krepling_plugin_logo'];
+
+        if (!empty($uploaded_file['error'])) {
+            WC_Admin_Settings::add_error('Upload failed. Please try again.');
+            return;
+        }
+
+        if (empty($uploaded_file['tmp_name']) || !is_uploaded_file($uploaded_file['tmp_name'])) {
+            WC_Admin_Settings::add_error('Invalid upload source.');
+            return;
+        }
+
+        $max_file_size = 2 * 1024 * 1024;
+        if (!empty($uploaded_file['size']) && (int) $uploaded_file['size'] > $max_file_size) {
+            WC_Admin_Settings::add_error('Logo must be 2 MB or smaller.');
+            return;
+        }
+
+        $allowed_mimes = [
+            'jpg|jpeg|jpe' => 'image/jpeg',
+            'png' => 'image/png',
+            'webp' => 'image/webp',
+            'gif' => 'image/gif',
+        ];
+
+        $check = wp_check_filetype_and_ext(
+            $uploaded_file['tmp_name'],
+            $uploaded_file['name'],
+            $allowed_mimes
+        );
+
+        if (
+            empty($check['ext']) ||
+            empty($check['type']) ||
+            !in_array($check['type'], array_values($allowed_mimes), true)
+        ) {
+            WC_Admin_Settings::add_error('Invalid file type. Please upload JPG, PNG, WEBP, or GIF.');
+            return;
+        }
+
+        $image_info = @getimagesize($uploaded_file['tmp_name']);
+        if ($image_info === false) {
+            WC_Admin_Settings::add_error('Uploaded file is not a valid image.');
+            return;
+        }
+
+        $image_mime = isset($image_info['mime']) ? $image_info['mime'] : '';
+        if (!in_array($image_mime, array_values($allowed_mimes), true)) {
+            WC_Admin_Settings::add_error('Image content does not match an allowed format.');
+            return;
+        }
+
+        $safe_name = sanitize_file_name($uploaded_file['name']);
+        $uploadedfile = [
+            'name' => $safe_name,
+            'type' => $check['type'],
+            'tmp_name' => $uploaded_file['tmp_name'],
+            'error' => $uploaded_file['error'],
+            'size' => $uploaded_file['size'],
+        ];
+
+        $upload_overrides = [
+            'test_form' => false,
+            'mimes' => $allowed_mimes,
+        ];
+
+        $movefile = wp_handle_upload($uploadedfile, $upload_overrides);
+
+        if ($movefile && !isset($movefile['error']) && !empty($movefile['url']) && !empty($movefile['file'])) {
+            $real_mime = function_exists('wp_get_image_mime') ? wp_get_image_mime($movefile['file']) : '';
+            if (!in_array($real_mime, array_values($allowed_mimes), true)) {
+                wp_delete_file($movefile['file']);
+                WC_Admin_Settings::add_error('Uploaded file failed final validation.');
+                return;
+            }
+
+            update_option('woocommerce_krepling_logo', esc_url_raw($movefile['url']));
+            WC_Admin_Settings::add_message('Logo has been uploaded');
+            return;
+        }
+
+        WC_Admin_Settings::add_error(!empty($movefile['error']) ? $movefile['error'] : 'Upload failed.');
+    }
+
+    public function admin_options()
+    {
+        parent::admin_options();
+        $logo_file = get_option('woocommerce_krepling_logo');
+        if (isset($logo_file) && !empty($logo_file)) {
+            $url = $logo_file;
+        } else {
+            $url = KREPLING_PLUGIN_URL . 'assets/images/krepling-logo.svg';
+        }
+        ?>
+        <img src="<?php echo esc_url($url); ?>" class="krepling_uploaded_logo_image" alt="<?php echo esc_attr(basename((string) $logo_file)); ?>"><br>
+        <label>
+            <input type="checkbox" name="delete_image" class="delete_uploaded_image">
+            <?php echo esc_html__('Delete image', 'krepling-pay-for-woocommerce'); ?>
+        </label>
+        <?php
+    }
+
+    public function wp_mime_types($mimes)
+    {
+        $mimes['webp'] = 'image/webp';
+        unset($mimes['svg']);
+        return $mimes;
+    }
+
+    public function add_meta_tags()
+    {
+        echo '<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=0">';
+    }
+}

@@ -44,33 +44,29 @@ function krepling_env_flag($name, $default = false)
     return in_array(strtolower(trim((string) $value)), ['1', 'true', 'yes', 'on'], true);
 }
 
+require_once dirname(__DIR__) . '/runtime-config.php';
 require_once __DIR__ . '/helpers.php';
 require_once dirname(__DIR__, 2) . '/krepling-services-auth.php';
 require_once dirname(__DIR__, 2) . '/krepling-session.php';
 
-global $krepling_request_get_data, $krepling_request_post_data;
-
-// Request data is captured at the controller/bootstrap layer; nonce verification for
-// sensitive actions happens below once the requested action has been identified.
+// Request data is captured at the controller/bootstrap layer; every dispatched
+// controller action must present the checkout nonce once the requested action
+// has been identified.
 // phpcs:ignore WordPress.Security.NonceVerification.Recommended,WordPress.Security.NonceVerification.Missing
 $krepling_request_get_data = isset($_GET) && is_array($_GET) ? wp_unslash($_GET) : [];
 // phpcs:ignore WordPress.Security.NonceVerification.Recommended,WordPress.Security.NonceVerification.Missing
 $krepling_request_post_data = isset($_POST) && is_array($_POST) ? wp_unslash($_POST) : [];
 
-if (!defined('KREPLING_API_URL')) {
-    define('KREPLING_API_URL', 'https://api.krepling.com/api');
-}
+krepling_controller_set_context(array(
+    'request' => array(
+        'get' => $krepling_request_get_data,
+        'post' => $krepling_request_post_data,
+        'action' => '',
+    ),
+));
 
 if (!defined('KREPLING_DEBUG_API_LOGS')) {
-    define('KREPLING_DEBUG_API_LOGS', false);
-}
-
-if (!defined('KREPLING_IP_ADDRESS_API')) {
-    define('KREPLING_IP_ADDRESS_API', 'https://ipinfo.io/json');
-}
-
-if (!defined('KREPLING_SERVICES_BASE')) {
-    define('KREPLING_SERVICES_BASE', 'https://services.krepling.com');
+    define('KREPLING_DEBUG_API_LOGS', krepling_env_flag('KREPLING_DEBUG_API_LOGS', false));
 }
 
 $krepling_api_keys = get_option('woocommerce_krepling_settings');
@@ -97,37 +93,7 @@ if ($krepling_request_action_candidate !== '') {
     $krepling_request_action = preg_replace('/[^A-Za-z0-9_]/', '', $krepling_request_action_candidate);
 }
 
-$krepling_action_response = '';
-
-$krepling_sensitive_actions = [
-    'getSignupEmailOtp',
-    'verifyOTP',
-    'user_login',
-    'newUserSignup',
-    'addAddress',
-    'removeAddress',
-    'updateAddress',
-    'setDefaultAddress',
-    'addPaymentCard',
-    'deletCard',
-    'change_user_password',
-    'deleteUserAccount',
-    'forgotAccountPassword',
-    'changeEmailAddress',
-    'verifyOtpEmailAddress',
-    'changePhoneNumber',
-    'verifyOtpPhoneNumber',
-    'manageEnableFastKrepling',
-    'pay',
-    'verifyOrderPayment',
-    'logoutSelectedDevices',
-    'resend_smsOtp_action',
-    'setDefaultAction',
-    'thisDeviceWasMe',
-    'smsLoginAlerts',
-];
-
-if (in_array($krepling_request_action, $krepling_sensitive_actions, true)) {
+if ($krepling_request_action !== '') {
     krepling_verify_nonce_or_fail();
 }
 
@@ -158,3 +124,22 @@ if ($krepling_wc_cart) {
     $krepling_cart_data = $krepling_wc_cart->get_cart();
     $krepling_count_product = $krepling_wc_cart->get_cart_contents_count();
 }
+
+krepling_controller_set_context(array(
+    'request' => array(
+        'action' => $krepling_request_action,
+    ),
+    'gateway' => array(
+        'api_keys' => $krepling_api_keys,
+    ),
+    'cart' => array(
+        'wc_cart' => $krepling_wc_cart,
+        'total' => $krepling_total,
+        'subtotal' => $krepling_subtotal,
+        'shipping' => $krepling_shipping,
+        'discount' => $krepling_discount,
+        'tax' => $krepling_tax,
+        'cart_data' => $krepling_cart_data,
+        'count_product' => $krepling_count_product,
+    ),
+));

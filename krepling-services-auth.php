@@ -225,15 +225,71 @@ if (!function_exists('krepling_services_json_request')) {
             $headers['Authorization'] = 'Bearer ' . $token;
         }
 
+        $requestMethod = strtoupper((string) $method);
         $args = array(
-            'method'  => strtoupper((string) $method),
+            'method'  => $requestMethod,
             'timeout' => 25,
             'headers' => $headers,
-            'body'    => wp_json_encode($payload),
         );
 
-        $url      = $base . '/' . ltrim($path, '/');
+        $url = $base . '/' . ltrim($path, '/');
+
+        if ($requestMethod === 'GET') {
+            if (!empty($payload)) {
+                $querySeparator = strpos($url, '?') === false ? '?' : '&';
+                $url .= $querySeparator . http_build_query($payload, '', '&');
+            }
+        } else {
+            $args['body'] = wp_json_encode($payload);
+        }
+
+        $shouldLogExchangeRequest = function_exists('krepling_debug_log') && strpos((string) $path, '/exchange/latest') === 0;
+
+        if ($shouldLogExchangeRequest) {
+            $authorizationHeader = isset($headers['Authorization']) ? (string) $headers['Authorization'] : '';
+            $authorizationScheme = '';
+            $authorizationToken = '';
+
+            if ($authorizationHeader !== '' && preg_match('/^(\S+)\s+(.+)$/', $authorizationHeader, $matches)) {
+                $authorizationScheme = (string) $matches[1];
+                $authorizationToken = (string) $matches[2];
+            }
+
+            krepling_debug_log('services.exchange_request', array(
+                'method' => $requestMethod,
+                'url' => $url,
+                'private' => (bool) $private,
+                'has_body' => isset($args['body']) && $args['body'] !== '',
+                'payload' => $payload,
+                'headers' => array(
+                    'Accept' => $headers['Accept'] ?? '',
+                    'Content-Type' => $headers['Content-Type'] ?? '',
+                    'Authorization' => $authorizationHeader !== '' ? '***present***' : '',
+                ),
+                'authorization_present' => $authorizationHeader !== '',
+                'authorization_scheme' => $authorizationScheme,
+                'authorization_token_length' => strlen($authorizationToken),
+            ));
+        }
+
         $response = wp_remote_request($url, $args);
+
+        if ($shouldLogExchangeRequest) {
+            if (is_wp_error($response)) {
+                krepling_debug_log('services.exchange_response', array(
+                    'wp_error' => true,
+                    'code' => $response->get_error_code(),
+                    'message' => $response->get_error_message(),
+                    'data' => $response->get_error_data(),
+                ));
+            } else {
+                krepling_debug_log('services.exchange_response', array(
+                    'wp_error' => false,
+                    'status_code' => wp_remote_retrieve_response_code($response),
+                    'body' => wp_remote_retrieve_body($response),
+                ));
+            }
+        }
 
         if ($private && !is_wp_error($response)) {
             $status_code = wp_remote_retrieve_response_code($response);
@@ -243,6 +299,23 @@ if (!function_exists('krepling_services_json_request')) {
                     $headers['Authorization'] = 'Bearer ' . $token;
                     $args['headers'] = $headers;
                     $response = wp_remote_request($url, $args);
+
+                    if ($shouldLogExchangeRequest) {
+                        if (is_wp_error($response)) {
+                            krepling_debug_log('services.exchange_response_retry', array(
+                                'wp_error' => true,
+                                'code' => $response->get_error_code(),
+                                'message' => $response->get_error_message(),
+                                'data' => $response->get_error_data(),
+                            ));
+                        } else {
+                            krepling_debug_log('services.exchange_response_retry', array(
+                                'wp_error' => false,
+                                'status_code' => wp_remote_retrieve_response_code($response),
+                                'body' => wp_remote_retrieve_body($response),
+                            ));
+                        }
+                    }
                 }
             }
         }

@@ -1,0 +1,49 @@
+@font-face {
+  font-family: "PPRadioGrotesk-Light";
+  src:
+    url("../fonts/woff/PPRadioGrotesk-Light.woff2") format("woff2"),
+    url("../fonts/woff/PPRadioGrotesk-Light.woff") format("woff");
+  font-style: normal;
+  font-weight: 300;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "PPRadioGrotesk-Regular";
+  src:
+    url("../fonts/woff/PPRadioGrotesk-Regular.woff2") format("woff2"),
+    url("../fonts/woff/PPRadioGrotesk-Regular.woff") format("woff");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "PPRadioGrotesk-Medium";
+  src:
+    url("../fonts/woff/PPRadioGrotesk-Medium.woff2") format("woff2"),
+    url("../fonts/woff/PPRadioGrotesk-Medium.woff") format("woff");
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "PPRadioGrotesk-Bold";
+  src:
+    url("../fonts/woff/PPRadioGrotesk-Bold.woff2") format("woff2"),
+    url("../fonts/woff/PPRadioGrotesk-Bold.woff") format("woff");
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "PPRadioGrotesk-Ultrabold";
+  src:
+    url("../fonts/woff/PPRadioGrotesk-Ultrabold.woff2") format("woff2"),
+    url("../fonts/woff/PPRadioGrotesk-Ultrabold.woff") format("woff");
+  font-style: normal;
+  font-weight: 800;
+  font-display: swap;
+}

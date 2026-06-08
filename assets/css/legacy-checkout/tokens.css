@@ -1,0 +1,20 @@
+.kp-legacy-checkout {
+  --kp-button-color: #9117f2;
+  --kp-surface-color: #ffffff;
+  --kp-text-color: #161616;
+  --kp-input-color: #f5f5f5;
+  --kp-border-color: rgba(17, 24, 39, 0.12);
+  --kp-muted-color: #666666;
+  --kp-success-color: #137333;
+  --kp-error-color: #b42318;
+  --kp-shadow-soft: 0 16px 40px rgba(17, 24, 39, 0.08);
+  --kp-radius-card: 24px;
+  --kp-radius-control: 14px;
+  --kp-space-2: 0.5rem;
+  --kp-space-3: 0.75rem;
+  --kp-space-4: 1rem;
+  --kp-space-5: 1.25rem;
+  --kp-space-6: 1.5rem;
+  --kp-space-8: 2rem;
+  --kp-space-10: 2.5rem;
+}

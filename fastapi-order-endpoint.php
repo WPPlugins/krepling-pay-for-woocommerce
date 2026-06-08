@@ -1,15 +1,21 @@
 <?php
-if (!defined('ABSPATH')) {
-    exit;
-}
+defined('ABSPATH') || exit;
 
-add_action('rest_api_init', function () {
+function krepling_register_public_rest_routes()
+{
     register_rest_route('krepling/v1', '/public-service-token', array(
         'methods'  => 'POST',
         'callback' => 'krepling_public_service_token_endpoint',
         'permission_callback' => 'krepling_verify_public_service_token_request',
     ));
-});
+
+    register_rest_route('krepling/v1', '/hosted-fields-auth', array(
+        'methods'  => 'POST',
+        'callback' => 'krepling_hosted_fields_auth_endpoint',
+        'permission_callback' => 'krepling_verify_public_service_token_request',
+    ));
+}
+add_action('rest_api_init', 'krepling_register_public_rest_routes');
 
 function krepling_verify_public_service_token_request(WP_REST_Request $request)
 {
@@ -67,5 +73,22 @@ function krepling_public_service_token_endpoint(WP_REST_Request $request)
         'token'      => (string) $bundle['token'],
         'expires_at' => (int) $bundle['expires_at'],
         'maps_base'  => trailingslashit(krepling_services_get_base()) . 'maps',
+    ), 200);
+}
+
+function krepling_hosted_fields_auth_endpoint(WP_REST_Request $request)
+{
+    $token = krepling_services_get_token(false);
+
+    if (is_wp_error($token)) {
+        return new WP_REST_Response(array(
+            'status'     => 502,
+            'message'    => $token->get_error_message(),
+            'error_data' => $token->get_error_data(),
+        ), 502);
+    }
+
+    return new WP_REST_Response(array(
+        'authorization' => 'Bearer ' . (string) $token,
     ), 200);
 }
