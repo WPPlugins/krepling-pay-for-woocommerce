@@ -45,6 +45,21 @@
   appearance: none;
 }
 
+/* This invisible button sits directly over the native black Apple Pay
+ * button to normalize click handling — it must stay fully transparent so
+ * the real button shows through. Without this, the WooCommerce theme's
+ * global `button:hover`/`:focus` rule (a hardcoded purple fill) paints a
+ * solid color over it, hiding Apple Pay's required branding. Apple Pay
+ * buttons must not be recolored to the merchant's accent, unlike the rest
+ * of the checkout. */
+.krepling-apple-pay__trigger:hover,
+.krepling-apple-pay__trigger:focus,
+.krepling-apple-pay__trigger:focus-visible {
+  background: transparent;
+  border-color: transparent;
+  outline: none;
+}
+
 .krepling-apple-pay__fallback {
   width: 100%;
 }

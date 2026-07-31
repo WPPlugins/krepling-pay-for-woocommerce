@@ -1,10 +1,10 @@
 === Krepling Pay for WooCommerce ===
-Contributors: bennypoon
+Contributors: krepling
 Tags: payments, checkout, woocommerce, subscriptions, wallet
 Requires at least: 6.5
 Tested up to: 7.0
 Requires PHP: 8.0
-Stable tag: 1.1.0
+Stable tag: 1.2.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 Requires WooCommerce: 8.2
@@ -174,6 +174,15 @@ Deactivate and delete the plugin from the WordPress Plugins page.
 
 == Changelog ==
 
+= 1.2.0 =
+
+* Added drawer (slide-in) and full-page checkout experiences
+* Added checkout builder with configurable fields and server-side rules for discounts and free shipping
+* Added Kora/Aria voice AI assistant on checkout pages
+* Added subscription plans with recurring billing support in checkout
+* Added branded order confirmation (order received) page
+* Added Google Analytics tracking
+
 = 1.1.0 =
 
 * Added passwordless OTP login
@@ -183,6 +192,9 @@ Deactivate and delete the plugin from the WordPress Plugins page.
 * Initial release
 
 == Upgrade Notice ==
+
+= 1.2.0 =
+Adds drawer and full-page checkout experiences, checkout builder, subscription plans, voice AI assistant, and a branded order confirmation page.
 
 = 1.1.0 =
 Adds passwordless OTP login.

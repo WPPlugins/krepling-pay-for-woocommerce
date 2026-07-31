@@ -26,6 +26,7 @@ if ($krepling_use_hosted_fields) {
     <?php endif; ?>
     <div class="card-information">
         <div class="card-info-1">
+            <div class="kp-cardfield-mount">
             <?php if ($krepling_use_hosted_fields) : ?>
                 <div class="card_label-1">
                     <span class="card_number krepling-hosted-field__label"><?php esc_html_e('Card Number', 'krepling-pay-for-woocommerce'); ?></span>
@@ -49,6 +50,8 @@ if ($krepling_use_hosted_fields) {
                     <rect x="24" y="14" width="4.53125" height="4.53125" rx="1.5" fill="#EFEFEF"/>
                 </svg>
             </div>
+            </div>
+            <span class="kp-legacy-checkout__error kp-legacy-checkout__field-error" data-kp-field-error="cardNumber" hidden></span>
         </div>
         <div class="card-info-2">
             <?php if ($krepling_use_hosted_fields) : ?>
@@ -58,12 +61,14 @@ if ($krepling_use_hosted_fields) {
                     class="krepling-hosted-field__mount krepling-hosted-field__mount--expiry"
                     data-krepling-hosted-field="expiry"
                 ></div>
+                <span class="kp-legacy-checkout__error kp-legacy-checkout__field-error" data-kp-field-error="expiry" hidden></span>
             <?php else : ?>
                 <label for="cardvalidityDateId" class="card_number">Expiration Date</label>
                 <input type="tel" maxlength="5" class="form-control numbersOnly" id="cardvalidityDateId" name="krepling_customer_card_expiry" placeholder="MM / YY" autocomplete="off">
             <?php endif; ?>
         </div>
         <div class="card-info-3">
+            <div class="kp-cardfield-mount">
             <?php if ($krepling_use_hosted_fields) : ?>
                 <span class="card_number krepling-hosted-field__label"><?php esc_html_e('Security Code', 'krepling-pay-for-woocommerce'); ?></span>
                 <div
@@ -76,15 +81,17 @@ if ($krepling_use_hosted_fields) {
                 <input type="tel" class="form-control numbersOnly" id="txtcvvNumberId" name="krepling_customer_card_cvv" maxlength="3" placeholder="000" autocomplete="off">
             <?php endif; ?>
             <div id="securitylogo" class="unkown">
-                <svg width="26" height="19" viewBox="0 0 26 19" fill="none" xmlns="http://www.w3.org/2000/svg">
-                    <path d="M0 8.28125H24V15.5485C24 16.9197 22.8884 18.0312 21.5172 18.0312H2.48276C1.11157 18.0312 0 16.9197 0 15.5485V8.28125Z" fill="#E5E5E5"/>
-                    <path d="M0 4.76401C0 3.39282 1.11157 2.28125 2.48276 2.28125H21.5172C22.8884 2.28125 24 3.39282 24 4.76401V5.28125H0V4.76401Z" fill="#E5E5E5"/>
-                    <rect x="2" y="10" width="20" height="3" rx="1" fill="white"/>
-                    <rect y="5" width="22" height="3.5" fill="#BBBBBB"/>
-                    <circle cx="19" cy="7" r="7" fill="#666666"/>
-                    <path d="M14.7471 5.108C14.6725 5.33667 14.5558 5.50467 14.3971 5.612C14.2431 5.71933 14.0378 5.773 13.7811 5.773V4.933C14.0331 4.933 14.2291 4.905 14.3691 4.849C14.5091 4.793 14.6071 4.70667 14.6631 4.59C14.7191 4.46867 14.7471 4.30533 14.7471 4.1H15.7271V9H14.7471V5.108ZM18.2152 9.049C17.7206 9.049 17.2912 8.93233 16.9272 8.699C16.5679 8.46567 16.3322 8.139 16.2202 7.719L17.1582 7.502C17.2469 7.73533 17.3822 7.915 17.5642 8.041C17.7509 8.167 17.9772 8.23 18.2432 8.23C18.4906 8.23 18.6842 8.16933 18.8242 8.048C18.9642 7.92667 19.0342 7.75167 19.0342 7.523C19.0342 7.313 18.9572 7.145 18.8032 7.019C18.6492 6.893 18.4276 6.83 18.1382 6.83H17.6202L17.7462 6.088H18.1872C18.4019 6.088 18.5722 6.03433 18.6982 5.927C18.8289 5.81967 18.8942 5.66333 18.8942 5.458C18.8942 5.28067 18.8289 5.13833 18.6982 5.031C18.5676 4.92367 18.3949 4.87 18.1802 4.87C17.7182 4.87 17.4359 5.10333 17.3332 5.57L16.4232 5.367C16.4652 5.11033 16.5702 4.88167 16.7382 4.681C16.9062 4.48033 17.1209 4.32633 17.3822 4.219C17.6482 4.107 17.9352 4.051 18.2432 4.051C18.7472 4.051 19.1486 4.16533 19.4472 4.394C19.7459 4.618 19.8952 4.92367 19.8952 5.311C19.8952 5.58167 19.8089 5.808 19.6362 5.99C19.4636 6.172 19.2372 6.298 18.9572 6.368C19.2886 6.43333 19.5522 6.57333 19.7482 6.788C19.9489 7.00267 20.0492 7.26167 20.0492 7.565C20.0492 8.01767 19.8882 8.37933 19.5662 8.65C19.2442 8.916 18.7939 9.049 18.2152 9.049ZM22.3293 9.049C21.8673 9.049 21.4683 8.92767 21.1323 8.685C20.801 8.43767 20.584 8.11567 20.4813 7.719L21.4123 7.502C21.4917 7.72133 21.6153 7.89867 21.7833 8.034C21.9513 8.16467 22.1427 8.23 22.3573 8.23C22.6 8.23 22.7937 8.146 22.9383 7.978C23.0877 7.81 23.1623 7.586 23.1623 7.306C23.1623 7.03067 23.09 6.809 22.9453 6.641C22.8007 6.473 22.607 6.389 22.3643 6.389C22.1823 6.389 22.012 6.452 21.8533 6.578C21.6993 6.69933 21.5873 6.83933 21.5173 6.998H20.5233L20.9783 4.1H24.0093L23.9393 4.87H21.8533L21.6083 6.333C21.7343 6.123 21.9 5.962 22.1053 5.85C22.3107 5.73333 22.544 5.675 22.8053 5.675C23.23 5.675 23.5637 5.822 23.8063 6.116C24.0537 6.40533 24.1773 6.79733 24.1773 7.292C24.1773 7.642 24.1003 7.95 23.9463 8.216C23.797 8.482 23.5823 8.68733 23.3023 8.832C23.027 8.97667 22.7027 9.049 22.3293 9.049Z" fill="white"/>
+                <svg xmlns="http://www.w3.org/2000/svg" width="32" height="31" viewBox="0 0 32 31" fill="none">
+                    <path d="M29.0417 0H2.125C0.95625 0 0 0.958064 0 2.12903V19.1613C0 20.3323 0.95625 21.2903 2.125 21.2903H13.8904C14.9246 24.2426 17.7296 26.2581 20.8958 26.2581C22.3763 26.2581 23.7788 25.8323 24.99 25.0232L29.9413 30.289C30.0829 30.4381 30.2671 30.509 30.4583 30.509C30.6354 30.509 30.8054 30.4452 30.9471 30.3174C31.2304 30.0477 31.2446 29.6006 30.9754 29.3168L26.095 24.1219C26.9096 23.3271 27.5329 22.3477 27.9083 21.2832H29.0417C30.2104 21.2832 31.1667 20.3252 31.1667 19.1542V2.12903C31.1667 0.958064 30.2104 0 29.0417 0ZM2.125 1.41935H29.0417C29.4313 1.41935 29.75 1.73871 29.75 2.12903V4.25806H1.41667V2.12903C1.41667 1.73871 1.73542 1.41935 2.125 1.41935ZM29.75 8.51613H1.41667V5.67742H29.75V8.51613ZM15.0875 20.389C14.9458 19.8781 14.875 19.3458 14.875 18.8065C14.875 15.4781 17.5738 12.7742 20.8958 12.7742C24.2179 12.7742 26.9167 15.4781 26.9167 18.8065C26.9167 19.3458 26.8458 19.8781 26.6971 20.3961C26.3713 21.6239 25.6417 22.731 24.6288 23.5329C23.5592 24.3916 22.2629 24.8387 20.8888 24.8387C18.1758 24.8387 15.7888 23.0148 15.0804 20.389H15.0875ZM29.75 19.1613C29.75 19.5516 29.4313 19.871 29.0417 19.871H28.2554C28.2554 19.871 28.2554 19.8497 28.2554 19.8355C28.305 19.4948 28.3333 19.1542 28.3333 18.8065C28.3333 14.6974 24.9971 11.3548 20.8958 11.3548C16.7946 11.3548 13.4583 14.6974 13.4583 18.8065C13.4583 19.1542 13.4867 19.4948 13.5363 19.8355V19.871H2.125C1.73542 19.871 1.41667 19.5516 1.41667 19.1613V9.93548H29.75V19.1613Z" fill="black" fill-opacity="0.55"/>
+                    <path d="M3.54183 15.613H6.37516C6.76475 15.613 7.0835 15.2937 7.0835 14.9033C7.0835 14.513 6.76475 14.1937 6.37516 14.1937H3.54183C3.15225 14.1937 2.8335 14.513 2.8335 14.9033C2.8335 15.2937 3.15225 15.613 3.54183 15.613Z" fill="black" fill-opacity="0.55"/>
+                    <path d="M3.54183 18.4516H9.2085C9.59808 18.4516 9.91683 18.1322 9.91683 17.7419C9.91683 17.3516 9.59808 17.0322 9.2085 17.0322H3.54183C3.15225 17.0322 2.8335 17.3516 2.8335 17.7419C2.8335 18.1322 3.15225 18.4516 3.54183 18.4516Z" fill="black" fill-opacity="0.55"/>
+                    <path d="M17.354 19.871C17.9408 19.871 18.4165 19.3944 18.4165 18.8065C18.4165 18.2186 17.9408 17.742 17.354 17.742C16.7672 17.742 16.2915 18.2186 16.2915 18.8065C16.2915 19.3944 16.7672 19.871 17.354 19.871Z" fill="black" fill-opacity="0.55"/>
+                    <path d="M20.896 19.871C21.4828 19.871 21.9585 19.3944 21.9585 18.8065C21.9585 18.2186 21.4828 17.742 20.896 17.742C20.3092 17.742 19.8335 18.2186 19.8335 18.8065C19.8335 19.3944 20.3092 19.871 20.896 19.871Z" fill="black" fill-opacity="0.55"/>
+                    <path d="M24.4375 19.871C25.0243 19.871 25.5 19.3944 25.5 18.8065C25.5 18.2186 25.0243 17.742 24.4375 17.742C23.8507 17.742 23.375 18.2186 23.375 18.8065C23.375 19.3944 23.8507 19.871 24.4375 19.871Z" fill="black" fill-opacity="0.55"/>
                 </svg>
             </div>
+            </div>
+            <span class="kp-legacy-checkout__error kp-legacy-checkout__field-error" data-kp-field-error="cvv" hidden></span>
         </div>
     </div>
     <span id="credit-card-type-text" class="help-inline"></span>
@@ -92,6 +99,7 @@ if ($krepling_use_hosted_fields) {
     <div class="card-holder">
         <label for="card_holder_name" class="card_details_heading">Cardholder Name</label>
         <input type="text" class="form-control filladdress-input" id="card_holder_name" name="krepling_customer_card_name" placeholder="Full name on card" autocomplete="off" required>
+        <span class="kp-legacy-checkout__error kp-legacy-checkout__field-error" data-kp-field-error="cardholder" hidden></span>
     </div>
     <span class="hideclass" id="cardHolderNameError"></span>
 </div>

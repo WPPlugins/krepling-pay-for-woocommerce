@@ -31,7 +31,7 @@
   gap: 0.75rem;
   margin: 0;
   padding-top: var(--kp-space-3);
-  border-top: 1px solid var(--kp-border-color);
+  border-top: 1px solid var(--kp-hair);
 }
 
 .kp-legacy-checkout__summary-total-row {
@@ -39,6 +39,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--kp-space-3);
+  color: var(--kp-ink-2);
 }
 
 .kp-legacy-checkout__summary-total-row dt,
@@ -48,11 +49,19 @@
 
 .kp-legacy-checkout__summary-total-row dd {
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.kp-legacy-checkout__summary-total-row--grand {
+  margin-top: 0.25rem;
+  padding-top: 0.85rem;
+  color: var(--kp-text-color);
+  border-top: 2px dotted var(--kp-hair);
 }
 
 .kp-legacy-checkout__summary-total-row--grand dt,
 .kp-legacy-checkout__summary-total-row--grand dd {
-  font-size: 1rem;
+  font-size: 1.0625rem;
   font-weight: 700;
 }
 

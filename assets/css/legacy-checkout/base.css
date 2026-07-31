@@ -16,23 +16,31 @@
 
 .kp-legacy-checkout__button,
 .kp-legacy-checkout__input {
-  border-radius: var(--kp-radius-control);
   font: inherit;
 }
 
 .kp-legacy-checkout__input {
   width: 100%;
-  padding: 0.95rem 1rem;
-  border: 1px solid var(--kp-border-color);
+  height: 52px;
+  padding: 0 14px;
+  border: 1px solid var(--kp-hair);
+  border-radius: var(--kp-radius-md);
   background: var(--kp-input-color);
   color: var(--kp-text-color);
-  transition: border-color 160ms ease, box-shadow 160ms ease, background 160ms ease;
+  box-shadow: var(--kp-raise-sm), var(--kp-bevel);
+  transition: border-color 150ms ease, box-shadow 150ms ease, background 150ms ease;
+}
+
+/* Multi-line / auto-height fields (textarea-style usage) keep vertical padding. */
+textarea.kp-legacy-checkout__input {
+  height: auto;
+  padding: 0.85rem 14px;
 }
 
 .kp-legacy-checkout__input:focus {
   outline: none;
   border-color: var(--kp-button-color);
-  box-shadow: 0 0 0 4px rgba(145, 23, 242, 0.16);
+  box-shadow: var(--kp-ring), var(--kp-bevel);
 }
 
 .kp-legacy-checkout__button {
@@ -40,26 +48,29 @@
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  min-height: 48px;
+  min-height: 52px;
   padding: 0 1.25rem;
   border: 0;
+  border-radius: var(--kp-radius-lg);
   background: var(--kp-button-color);
-  color: #ffffff;
+  color: var(--kp-on-brand);
   cursor: pointer;
-  transition: transform 160ms ease, opacity 160ms ease, background 160ms ease;
+  box-shadow: var(--kp-raise), var(--kp-bevel-on);
+  transition: transform 120ms ease, opacity 160ms ease, background 160ms ease, box-shadow 160ms ease;
 }
 
-.kp-legacy-checkout__button:hover {
-  transform: translateY(-1px);
+.kp-legacy-checkout__button:active {
+  transform: translateY(1px);
 }
 
 .kp-legacy-checkout__button.disabled,
 .kp-legacy-checkout__button:disabled:not([aria-busy="true"]) {
-  background: var(--kp-input-color);
-  color: #ffffff;
+  background: var(--kp-hair-2);
+  color: var(--kp-muted-color);
   cursor: not-allowed;
   opacity: 1;
   transform: none;
+  box-shadow: none;
 }
 
 .kp-legacy-checkout__button[aria-busy="true"] {
@@ -69,9 +80,10 @@
 }
 
 .kp-legacy-checkout__button--secondary {
-  background: transparent;
-  border: 1px solid var(--kp-border-color);
+  background: var(--kp-surface-color);
+  border: 1px solid var(--kp-hair);
   color: var(--kp-text-color);
+  box-shadow: var(--kp-raise), var(--kp-bevel);
 }
 
 .kp-legacy-checkout__muted,

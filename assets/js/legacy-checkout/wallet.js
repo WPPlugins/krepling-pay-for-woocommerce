@@ -1186,6 +1186,15 @@
         .done(function (response) {
           if (response && Number(response.status) === 1) {
             setText(elements.logoutStatus, response.message || "You've been signed out");
+            // Inside the drawer, re-render in place (showing the Sign in tab)
+            // instead of reloading the page, which would close the drawer.
+            if (
+              window.kreplingDrawer &&
+              typeof window.kreplingDrawer.rerenderIfOpen === 'function' &&
+              window.kreplingDrawer.rerenderIfOpen({ selectTab: 'signin' })
+            ) {
+              return;
+            }
             reloadPage();
             return;
           }
@@ -1478,6 +1487,15 @@
         $(elements.logoutButton)
           .off('.kreplingLegacyWallet')
           .on('click.kreplingLegacyWallet', handleLogout);
+      }
+
+      // "Log out" in the authenticated welcome bar (rendered in the header,
+      // outside walletRoot) reuses the same logout flow.
+      var welcomeLogout = document.querySelector('[data-kp-welcome-logout]');
+      if (welcomeLogout) {
+        $(welcomeLogout)
+          .off('.kreplingLegacyWalletWelcome')
+          .on('click.kreplingLegacyWalletWelcome', handleLogout);
       }
 
       if (elements.reviewRefresh) {

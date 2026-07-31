@@ -28,6 +28,79 @@ function krepling_dispatch_misc_action($requestAction)
 
     switch ($requestAction) {
 
+    case 'getSubscriptionPlans':
+        krepling_log_subscription_debug('getSubscriptionPlans request start', array(
+            'request_uri' => isset($_SERVER['REQUEST_URI']) ? sanitize_text_field(wp_unslash($_SERVER['REQUEST_URI'])) : '',
+        ));
+        $response = krepling_services_json_request('POST', '/subscriptions/plans/active', array(), true);
+
+        if (is_wp_error($response)) {
+            krepling_log_subscription_debug('getSubscriptionPlans wp_error', array(
+                'message' => $response->get_error_message(),
+                'data'    => $response->get_error_data(),
+            ), true);
+            $actionResponse = krepling_json_response(array(
+                'status'  => 502,
+                'message' => $response->get_error_message(),
+                'plans'   => array(),
+            ));
+            break;
+        }
+
+        $statusCode = wp_remote_retrieve_response_code($response);
+        $responseBody = wp_remote_retrieve_body($response);
+        $decodedBody = json_decode($responseBody, true);
+
+        if ($statusCode < 200 || $statusCode >= 300 || !is_array($decodedBody)) {
+            krepling_log_subscription_debug('getSubscriptionPlans invalid upstream response', array(
+                'status_code' => $statusCode,
+                'body'        => $decodedBody ?: $responseBody,
+            ), true);
+            $actionResponse = krepling_json_response(array(
+                'status'  => $statusCode ?: 502,
+                'message' => 'Unable to load subscription plans.',
+                'plans'   => array(),
+            ));
+            break;
+        }
+
+        if (isset($decodedBody['status']) && (int) $decodedBody['status'] !== 1) {
+            krepling_log_subscription_debug('getSubscriptionPlans service_status_failed', array(
+                'status_code' => $statusCode,
+                'body'        => $decodedBody,
+            ), true);
+            $actionResponse = krepling_json_response(array(
+                'status'  => isset($decodedBody['status']) ? (int) $decodedBody['status'] : ($statusCode ?: 502),
+                'message' => !empty($decodedBody['message']) ? (string) $decodedBody['message'] : 'Unable to load subscription plans.',
+                'plans'   => array(),
+            ));
+            break;
+        }
+
+        $plans = krepling_extract_gateway_plan_items($decodedBody);
+        $bestPlan = krepling_select_best_subscription_plan($plans);
+
+        if (empty($plans)) {
+            krepling_log_subscription_debug('getSubscriptionPlans empty plan list', array(
+                'status_code' => $statusCode,
+                'body'        => $decodedBody,
+            ), true);
+        } else {
+            krepling_log_subscription_debug('getSubscriptionPlans success', array(
+                'status_code'  => $statusCode,
+                'plan_count'   => count($plans),
+                'best_plan_id' => isset($bestPlan['id']) ? $bestPlan['id'] : '',
+            ));
+        }
+
+        $actionResponse = krepling_json_response(array(
+            'status'    => 1,
+            'message'   => 'Subscription plans loaded.',
+            'plans'     => $plans,
+            'best_plan' => $bestPlan,
+        ));
+        break;
+
     case 'deleteUserAccount':
         $auth = krepling_require_checkout_authentication([
             'allow_missing_user_id' => true,

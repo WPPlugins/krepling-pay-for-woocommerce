@@ -165,34 +165,216 @@ $renderCurrencyDropdown = static function ($instanceKey) use ($canChangeCurrency
     </div>
     <?php
 };
+/* Merchant-configurable Contact/Delivery/Payment section order (Krepling
+ * portal's Checkout builder, "Fields & data collection" drag list). Exposed
+ * as CSS custom properties so the guest-tab `order` rules in drawer.css can
+ * read them; -1/0/1 keeps this in the same range as the existing hardcoded
+ * ordering scheme (create-banner pinned at -2, ahead of everything here). */
+$kpSettings = get_option('woocommerce_krepling_settings', []);
+$kpFieldOrderRaw = (string) ($kpSettings['field_order'] ?? '');
+$kpFieldOrder = $kpFieldOrderRaw !== '' ? array_filter(array_map('trim', explode(',', $kpFieldOrderRaw))) : [];
+$kpFieldOrder = array_values(array_intersect($kpFieldOrder, ['contact', 'delivery', 'payment']));
+foreach (['contact', 'delivery', 'payment'] as $kpKnownSection) {
+    if (!in_array($kpKnownSection, $kpFieldOrder, true)) {
+        $kpFieldOrder[] = $kpKnownSection;
+    }
+}
+$kpSectionOrder = array_flip($kpFieldOrder);
+
+/* Industry theme (Krepling portal's Checkout builder, "Industry" picker).
+ * Only two of the six industries currently drive real behavior here:
+ * Health & Supplements defaults new shoppers to the Subscribe plan, and
+ * Beauty/Fashion show larger product imagery in the order summary (that
+ * imagery already exists in the view model — the drawer just hides it by
+ * default). The other industries' "locks" (variant pickers, trust badges,
+ * hidden shipping) aren't wired to anything real yet. */
+$kpSubscriptionDefaultMode = ($kpSettings['subscription_default_mode'] ?? 'one_time') === 'subscribe' ? 'subscribe' : 'one_time';
+$kpProductImageStyle = ($kpSettings['product_image_style'] ?? 'none') === 'large' ? 'large' : 'none';
+
+/* Advanced rules (Krepling portal's Checkout builder, "Advanced rules"
+ * section) — evaluated fresh against the real cart/customer context on
+ * every render. Their effects (discount, free shipping) are also applied
+ * server-side in inc/legacy-checkout/rules-engine.php so the total itself
+ * changes, not just this template's copy. */
+$kpCartForRules = function_exists('WC') ? WC()->cart : null;
+$kpRuleEffects = function_exists('krepling_rules_evaluate') ? krepling_rules_evaluate($kpCartForRules) : [
+    'hide_apple_pay' => false, 'force_apple_pay' => false, 'force_nudges' => [], 'require_fields' => [], 'messages' => [],
+    'discount_amount' => 0.0, 'discount_label' => '', 'free_shipping' => false, 'suggest_query' => '',
+];
+
+/* Express payment methods (Krepling portal's Checkout builder, "Express
+ * payment methods" section). Apple Pay is the only method this checkout
+ * actually renders today — Google Pay/PayPal/Klarna toggles exist in the
+ * builder for the preview, but there's no real button for them here yet,
+ * so only the Apple Pay on/off is respected. A matching "hide express"
+ * rule action can also turn it off for a given request. */
+$kpExpressRaw = json_decode((string) ($kpSettings['express_methods'] ?? ''), true);
+$kpExpressRaw = is_array($kpExpressRaw) ? $kpExpressRaw : [];
+$kpExpressOn = [];
+foreach ($kpExpressRaw as $kpExpressMethod) {
+    if (!empty($kpExpressMethod['id'])) {
+        $kpExpressOn[$kpExpressMethod['id']] = !empty($kpExpressMethod['on']);
+    }
+}
+$kpApplePayEnabled = array_key_exists('applepay', $kpExpressOn) ? $kpExpressOn['applepay'] : true;
+if (!empty($kpRuleEffects['force_apple_pay'])) {
+    $kpApplePayEnabled = true;
+}
+if (!empty($kpRuleEffects['hide_apple_pay'])) {
+    // Hide wins over a conflicting force-on, matching the builder's own
+    // conflict warning ("Express will stay hidden").
+    $kpApplePayEnabled = false;
+}
+
+/* Nudges & widgets (Krepling portal's Checkout builder, "Nudges & widgets"
+ * section) — gift checkbox, promo banner, trust badges, urgency cue, plus
+ * free-text custom nudge lines. A matching "add a nudge" or "show a
+ * message" rule action can also force one on for a given request. */
+$kpNudgesRaw = json_decode((string) ($kpSettings['nudges'] ?? ''), true);
+$kpNudgesRaw = is_array($kpNudgesRaw) ? $kpNudgesRaw : [];
+$kpNudgeGift = !empty($kpNudgesRaw['gift']) || in_array('gift', $kpRuleEffects['force_nudges'], true);
+$kpNudgePromo = !empty($kpNudgesRaw['promo']) || in_array('promo', $kpRuleEffects['force_nudges'], true);
+$kpNudgeTrust = !empty($kpNudgesRaw['trust']) || in_array('trust', $kpRuleEffects['force_nudges'], true);
+$kpNudgeUrgencyEnabled = !empty($kpNudgesRaw['urgency']) || in_array('urgency', $kpRuleEffects['force_nudges'], true);
+
+$kpCustomNudges = [];
+if (!empty($kpNudgesRaw['custom']) && is_array($kpNudgesRaw['custom'])) {
+    foreach ($kpNudgesRaw['custom'] as $kpNudgeText) {
+        $kpNudgeText = sanitize_text_field((string) $kpNudgeText);
+        if ($kpNudgeText !== '') {
+            $kpCustomNudges[] = mb_substr($kpNudgeText, 0, 60);
+        }
+    }
+}
+foreach ($kpRuleEffects['messages'] as $kpRuleMessage) {
+    $kpRuleMessage = sanitize_text_field((string) $kpRuleMessage);
+    if ($kpRuleMessage !== '') {
+        $kpCustomNudges[] = mb_substr($kpRuleMessage, 0, 140);
+    }
+}
+$kpCustomNudges = array_slice($kpCustomNudges, 0, 6);
+
+/* Urgency cue only ever shows a REAL stock count for an item actually in
+ * the cart — never a made-up number. If nothing in the cart is genuinely
+ * low on stock, the toggle simply has nothing honest to show. */
+$kpUrgencyStockLine = '';
+if ($kpNudgeUrgencyEnabled && $kpCartForRules) {
+    $kpLowestStock = null;
+    $kpLowestStockName = '';
+    foreach ($kpCartForRules->get_cart() as $kpUrgencyItem) {
+        $kpUrgencyProduct = $kpUrgencyItem['data'] ?? null;
+        if (!$kpUrgencyProduct || !$kpUrgencyProduct->managing_stock()) {
+            continue;
+        }
+        $kpQty = $kpUrgencyProduct->get_stock_quantity();
+        if ($kpQty === null) {
+            continue;
+        }
+        if ($kpLowestStock === null || $kpQty < $kpLowestStock) {
+            $kpLowestStock = $kpQty;
+            $kpLowestStockName = $kpUrgencyProduct->get_name();
+        }
+    }
+    if ($kpLowestStock !== null && $kpLowestStock > 0 && $kpLowestStock <= 10) {
+        $kpUrgencyStockLine = sprintf(
+            /* translators: 1: quantity remaining, 2: product name. */
+            __('Only %1$d left of %2$s — order soon', 'krepling-pay-for-woocommerce'),
+            $kpLowestStock,
+            $kpLowestStockName
+        );
+    }
+}
+
+/* Product suggestions (Krepling portal's Checkout builder, "Product
+ * suggestions" section) — up to two real, purchasable, in-stock products
+ * not already in the cart. A matching "suggest products" rule action names
+ * a specific product/category and wins as a deliberate merchant override;
+ * otherwise Gemini (via the Kora gateway) picks genuinely complementary
+ * products from the catalog based on real cart contents — see
+ * inc/legacy-checkout/ai-suggestions.php for the request/cache/fallback. */
+$kpSuggestionsEnabled = !empty($kpSettings['suggestions_enabled']) && $kpSettings['suggestions_enabled'] === 'yes';
+$kpSuggestedProducts = [];
+if ($kpSuggestionsEnabled && function_exists('wc_get_products')) {
+    $kpCartProducts = [];
+    $kpCartProductIds = [];
+    if ($kpCartForRules) {
+        foreach ($kpCartForRules->get_cart() as $kpSuggestCartItem) {
+            $kpCartItemProduct = $kpSuggestCartItem['data'] ?? null;
+            if ($kpCartItemProduct) {
+                $kpCartProducts[] = $kpCartItemProduct;
+            }
+            if (!empty($kpSuggestCartItem['product_id'])) {
+                $kpCartProductIds[] = (int) $kpSuggestCartItem['product_id'];
+            }
+        }
+    }
+
+    if (!empty($kpRuleEffects['suggest_query'])) {
+        $kpSuggestArgs = ['status' => 'publish', 'limit' => 6, 'orderby' => 'rand', 'exclude' => $kpCartProductIds, 's' => $kpRuleEffects['suggest_query']];
+        foreach (wc_get_products($kpSuggestArgs) as $kpSuggestProduct) {
+            if (!$kpSuggestProduct->is_purchasable() || !$kpSuggestProduct->is_in_stock()) {
+                continue;
+            }
+            $kpSuggestedProducts[] = $kpSuggestProduct;
+            if (count($kpSuggestedProducts) >= 2) {
+                break;
+            }
+        }
+    } else {
+        $kpSuggestCandidates = [];
+        foreach (wc_get_products(['status' => 'publish', 'limit' => 30, 'exclude' => $kpCartProductIds]) as $kpCandidate) {
+            if ($kpCandidate->is_purchasable() && $kpCandidate->is_in_stock()) {
+                $kpSuggestCandidates[] = $kpCandidate;
+            }
+        }
+        if (!empty($kpSuggestCandidates) && function_exists('krepling_ai_suggest_products')) {
+            $kpSuggestedProducts = krepling_ai_suggest_products($kpCartProducts, $kpSuggestCandidates);
+        }
+    }
+}
 ?>
 <div
-    class="kp-legacy-checkout<?php echo $isAuthenticated ? '' : ' kp-legacy-checkout--guest'; ?>"
+    class="kp-legacy-checkout<?php echo $isAuthenticated ? '' : ' kp-legacy-checkout--guest'; ?><?php echo $kpProductImageStyle === 'large' ? ' kp-legacy-checkout--imgstyle-large' : ''; ?>"
     data-kp-active-view="checkout"
     data-kp-settings-page="home"
     style="
-        --kp-button-color: <?php echo esc_attr($theme['button_color'] ?? '#9117f2'); ?>;
+        --kp-button-color: <?php echo esc_attr($theme['button_color'] ?? '#8e00e9'); ?>;
         --kp-surface-color: <?php echo esc_attr($theme['background_color'] ?? '#ffffff'); ?>;
         --kp-text-color: <?php echo esc_attr($theme['text_color'] ?? '#161616'); ?>;
-        --kp-input-color: <?php echo esc_attr($theme['input_color'] ?? '#f5f5f5'); ?>;
+        --kp-input-color: <?php echo esc_attr($theme['input_color'] ?? '#ffffff'); ?>;
+        --kp-order-contact: <?php echo (int) ($kpSectionOrder['contact'] ?? 0) - 1; ?>;
+        --kp-order-delivery: <?php echo (int) ($kpSectionOrder['delivery'] ?? 1) - 1; ?>;
+        --kp-order-payment: <?php echo (int) ($kpSectionOrder['payment'] ?? 2) - 1; ?>;
     "
 >
     <div class="kp-legacy-checkout__shell">
-        <div class="kp-legacy-checkout__view kp-legacy-checkout__view--checkout<?php echo $isAuthenticated ? '' : ' kp-legacy-checkout__view--guest'; ?>" data-kp-checkout-view>
+        <div class="kp-legacy-checkout__view kp-legacy-checkout__view--checkout<?php echo $isAuthenticated ? '' : ' kp-legacy-checkout__view--guest'; ?>" data-kp-checkout-view data-kp-checkout-tab="guest">
+        <?php
+        $merchantName = (string) ($branding['merchant_name'] ?? '');
+        if ($merchantName === '') {
+            $merchantName = __('Krepling Pay', 'krepling-pay-for-woocommerce');
+        }
+        $merchantMonogram = function_exists('mb_substr')
+            ? mb_strtoupper(mb_substr($merchantName, 0, 1))
+            : strtoupper(substr($merchantName, 0, 1));
+        ?>
         <header class="kp-legacy-checkout__header<?php echo $hasAuthenticatedHeader ? ' kp-legacy-checkout__header--authenticated' : ''; ?>">
             <?php if ($hasAuthenticatedHeader) : ?>
                 <div class="kp-legacy-checkout__logo-row">
-                    <?php if (!empty($branding['logo_url'])) : ?>
+                    <?php if (!empty($branding['has_custom_logo']) && !empty($branding['logo_url'])) : ?>
                         <img
                             class="kp-legacy-checkout__brand-mark"
                             src="<?php echo esc_url($branding['logo_url']); ?>"
-                            alt="<?php echo esc_attr($branding['title'] ?? __('Krepling Pay', 'krepling-pay-for-woocommerce')); ?>"
+                            alt="<?php echo esc_attr($merchantName); ?>"
                         >
+                    <?php else : ?>
+                        <span class="kp-legacy-checkout__brand-monogram" aria-hidden="true"><?php echo esc_html($merchantMonogram); ?></span>
                     <?php endif; ?>
                 </div>
 
                 <div class="kp-legacy-checkout__header-main">
                     <div class="kp-legacy-checkout__header-copy">
+                        <p class="kp-legacy-checkout__merchant-name"><?php echo esc_html($merchantName); ?></p>
                         <h2 class="kp-legacy-checkout__title"><?php esc_html_e('Checkout', 'krepling-pay-for-woocommerce'); ?></h2>
                         <div class="kp-legacy-checkout__signed-in-group">
                             <p class="kp-legacy-checkout__signed-in">
@@ -208,6 +390,10 @@ $renderCurrencyDropdown = static function ($instanceKey) use ($canChangeCurrency
                     </div>
 
                     <div class="kp-legacy-checkout__header-side">
+                        <span class="kp-legacy-checkout__secured-chip">
+                            <span class="kp-legacy-checkout__secured-lock" aria-hidden="true">&#128274;</span>
+                            <?php esc_html_e('Secured by Krepling Pay', 'krepling-pay-for-woocommerce'); ?>
+                        </span>
                         <?php if ($canChangeCurrency && !empty($currencyOptions)) : ?>
                             <?php $renderCurrencyDropdown('auth'); ?>
                         <?php endif; ?>
@@ -215,26 +401,226 @@ $renderCurrencyDropdown = static function ($instanceKey) use ($canChangeCurrency
                 </div>
             <?php else : ?>
                 <div class="kp-legacy-checkout__brand">
-                    <?php if (!empty($branding['logo_url'])) : ?>
+                    <?php if (!empty($branding['has_custom_logo']) && !empty($branding['logo_url'])) : ?>
                         <img
                             class="kp-legacy-checkout__brand-mark"
                             src="<?php echo esc_url($branding['logo_url']); ?>"
-                            alt="<?php echo esc_attr($branding['title'] ?? __('Krepling Pay', 'krepling-pay-for-woocommerce')); ?>"
+                            alt="<?php echo esc_attr($merchantName); ?>"
                         >
+                    <?php else : ?>
+                        <span class="kp-legacy-checkout__brand-monogram" aria-hidden="true"><?php echo esc_html($merchantMonogram); ?></span>
                     <?php endif; ?>
                     <div>
-                        <p class="kp-legacy-checkout__eyebrow"><?php esc_html_e('Krepling Pay', 'krepling-pay-for-woocommerce'); ?></p>
+                        <p class="kp-legacy-checkout__merchant-name"><?php echo esc_html($merchantName); ?></p>
                         <h2 class="kp-legacy-checkout__title"><?php esc_html_e('Checkout', 'krepling-pay-for-woocommerce'); ?></h2>
                     </div>
                 </div>
 
                 <div class="kp-legacy-checkout__header-side">
+                    <span class="kp-legacy-checkout__secured-chip">
+                        <span class="kp-legacy-checkout__secured-lock" aria-hidden="true">&#128274;</span>
+                        <?php esc_html_e('Secured by Krepling Pay', 'krepling-pay-for-woocommerce'); ?>
+                    </span>
                     <?php if ($canChangeCurrency && !empty($currencyOptions)) : ?>
                         <?php $renderCurrencyDropdown('guest'); ?>
                     <?php endif; ?>
                 </div>
             <?php endif; ?>
         </header>
+
+        <?php
+        // Amount hero — the cart total + item-count caption shown at the top of
+        // the drawer (hidden by default; revealed only inside the drawer shell,
+        // where the order summary itself is moved to the end of the form).
+        $heroItems = isset($orderSummary['items']) && is_array($orderSummary['items']) ? $orderSummary['items'] : [];
+        $heroQty = 0;
+        foreach ($heroItems as $heroItem) {
+            $heroQty += (int) ($heroItem['quantity'] ?? 0);
+        }
+        if ($heroQty < 1) {
+            $heroQty = count($heroItems);
+        }
+        $heroCaption = $heroQty === 1
+            ? __('1 item in your bag', 'krepling-pay-for-woocommerce')
+            : sprintf(
+                /* translators: %d: number of items in the cart. */
+                __('%d items in your bag', 'krepling-pay-for-woocommerce'),
+                $heroQty
+            );
+        ?>
+        <?php
+        // Layout feedback item 14: render the decimals (".00") in their own span
+        // so they can be shown smaller than the whole amount. Split at the locale
+        // decimal separator; the whole number + currency symbol stay bold.
+        $heroTotal = (string) ($orderSummary['total'] ?? '0.00');
+        $heroDecSep = function_exists('wc_get_price_decimal_separator')
+            ? (string) wc_get_price_decimal_separator()
+            : '.';
+        if ($heroDecSep === '') {
+            $heroDecSep = '.';
+        }
+        $heroWhole = $heroTotal;
+        $heroFrac = '';
+        $heroSepPos = strrpos($heroTotal, $heroDecSep);
+        if ($heroSepPos !== false) {
+            $heroWhole = substr($heroTotal, 0, $heroSepPos);
+            $heroFrac = substr($heroTotal, $heroSepPos);
+        }
+        ?>
+        <div class="kp-legacy-checkout__amount-hero" data-kp-amount-hero>
+            <div class="kp-legacy-checkout__amount-big">
+                <span class="kp-legacy-checkout__amount-symbol"><?php echo esc_html((string) ($orderSummary['currency_symbol'] ?? '$')); ?></span><span class="kp-legacy-checkout__amount-whole"><?php echo esc_html($heroWhole); ?></span><?php if ($heroFrac !== '') : ?><span class="kp-legacy-checkout__amount-frac"><?php echo esc_html($heroFrac); ?></span><?php endif; ?>
+            </div>
+            <div class="kp-legacy-checkout__amount-cap"><?php echo esc_html($heroCaption); ?></div>
+        </div>
+
+        <?php
+        /*
+         * Krepling subscription selector (One-time vs Subscribe + plans). Plans
+         * are fetched from the Krepling side (action getSubscriptionPlans →
+         * /subscriptions/plans/active); the section stays hidden (hideclass) until
+         * the JS loads at least one plan. LEGACY checkout only — the block
+         * checkout (inc/block-checkout/) does not render this template, so it
+         * never shows there. Placed right under the amount/price, above the
+         * welcome bar + Apple Pay express. Amount + currency are exposed as data
+         * attributes so the JS is self-contained.
+         */
+        $kpSubOneTimeTotal = number_format((float) ($orderSummary['total'] ?? 0), 2, '.', '');
+        $kpSubCurrencySymbol = (string) ($orderSummary['currency_symbol'] ?? '$');
+        ?>
+        <div
+            class="kp-subscription-section hideclass"
+            id="kpSubscriptionSection"
+            data-kp-subscription-section
+            data-kp-one-time-total="<?php echo esc_attr($kpSubOneTimeTotal); ?>"
+            data-kp-currency-symbol="<?php echo esc_attr($kpSubCurrencySymbol); ?>"
+            data-kp-default-subscription-mode="<?php echo esc_attr($kpSubscriptionDefaultMode); ?>"
+        >
+            <div class="kp-subscription-mode-list">
+                <button type="button" class="kp-subscription-mode<?php echo $kpSubscriptionDefaultMode === 'one_time' ? ' is-active' : ''; ?>" data-subscription-mode="one_time" aria-pressed="<?php echo $kpSubscriptionDefaultMode === 'one_time' ? 'true' : 'false'; ?>">
+                    <span class="kp-subscription-mode-copy">
+                        <span class="kp-subscription-radio" aria-hidden="true"></span>
+                        <span class="kp-subscription-label"><?php esc_html_e('One-time Payment', 'krepling-pay-for-woocommerce'); ?></span>
+                    </span>
+                    <span class="kp-subscription-prices">
+                        <span class="kp-subscription-current" id="kpOneTimeAmount"><?php echo esc_html($kpSubCurrencySymbol . $kpSubOneTimeTotal); ?></span>
+                    </span>
+                </button>
+                <div class="kp-subscription-composite" id="kpSubscribeModeCard">
+                    <button type="button" class="kp-subscription-mode<?php echo $kpSubscriptionDefaultMode === 'subscribe' ? ' is-active' : ''; ?>" data-subscription-mode="subscribe" aria-pressed="<?php echo $kpSubscriptionDefaultMode === 'subscribe' ? 'true' : 'false'; ?>">
+                        <span class="kp-subscription-mode-copy">
+                            <span class="kp-subscription-radio" aria-hidden="true"></span>
+                            <span class="kp-subscription-label"><?php esc_html_e('Subscribe', 'krepling-pay-for-woocommerce'); ?></span>
+                            <span class="kp-subscription-save hideclass" id="kpBestPlanSavePill"></span>
+                        </span>
+                        <span class="kp-subscription-prices">
+                            <span class="kp-subscription-current" id="kpSubscribeAmount"></span>
+                            <span class="kp-subscription-compare hideclass" id="kpSubscribeCompareAmount"></span>
+                        </span>
+                    </button>
+                    <div class="kp-subscription-plan-panel" id="kpSubscriptionPlansPanel" aria-hidden="true">
+                        <div class="kp-subscription-plan-heading">
+                            <span></span>
+                            <span><?php esc_html_e('Choose a plan', 'krepling-pay-for-woocommerce'); ?></span>
+                            <span></span>
+                        </div>
+                        <div class="kp-subscription-plan-list" id="kpSubscriptionPlanList"></div>
+                    </div>
+                </div>
+            </div>
+            <input type="hidden" id="kpSubscriptionMode" name="subscription_mode" value="<?php echo esc_attr($kpSubscriptionDefaultMode); ?>">
+            <input type="hidden" id="kpSubscriptionPlanId" name="subscription_plan_id" value="">
+            <input type="hidden" id="kpSubscriptionPlanName" name="subscription_plan_name" value="">
+            <input type="hidden" id="kpSubscriptionPlanPriceMinor" name="subscription_plan_price_minor" value="0">
+            <input type="hidden" id="kpSubscriptionPlanIntervalUnit" name="subscription_plan_interval_unit" value="">
+            <input type="hidden" id="kpSubscriptionPlanIntervalCount" name="subscription_plan_interval_count" value="1">
+            <input type="hidden" id="kpSubscriptionPlanDiscountRule" name="subscription_plan_discount_rule" value="0">
+        </div>
+
+        <?php if ($isAuthenticated) : ?>
+            <?php
+            $welcomeName = trim((string) ($contact['first_name'] ?? ''));
+            if ($welcomeName === '') {
+                $welcomeLocal = strstr((string) ($auth['login_email'] ?? ''), '@', true);
+                $welcomeName = is_string($welcomeLocal) && $welcomeLocal !== '' ? ucfirst($welcomeLocal) : '';
+            }
+            ?>
+            <div class="kp-legacy-checkout__welcome-bar" data-kp-welcome-bar>
+                <span class="kp-legacy-checkout__welcome-text">
+                    <span aria-hidden="true">&#128075;</span>
+                    <?php
+                    echo $welcomeName !== ''
+                        ? wp_kses(
+                            sprintf(
+                                /* translators: %s: shopper first name. */
+                                __('Welcome back, %s', 'krepling-pay-for-woocommerce'),
+                                '<strong>' . esc_html($welcomeName) . '</strong>'
+                            ),
+                            ['strong' => []]
+                        )
+                        : esc_html__('Welcome back', 'krepling-pay-for-woocommerce');
+                    ?>
+                </span>
+                <button type="button" class="kp-legacy-checkout__welcome-logout" data-kp-welcome-logout><?php esc_html_e('Log out', 'krepling-pay-for-woocommerce'); ?></button>
+            </div>
+        <?php endif; ?>
+
+        <?php if (!$isAuthenticated) : ?>
+            <?php /* Guest "create account complete" welcome bar. Reuses the
+                     authenticated welcome-bar styling but is `hidden` until the
+                     shopper submits the create-account form; auth-mode.js sets
+                     data-kp-account-created on the view, which reveals this bar
+                     (drawer-only via CSS) and fills the name. Its "Log out" uses a
+                     distinct hook (data-kp-account-created-undo) so it does NOT
+                     trigger the real WP logout wired to [data-kp-welcome-logout];
+                     instead it backs out of the create-account state. */ ?>
+            <div class="kp-legacy-checkout__welcome-bar kp-legacy-checkout__welcome-bar--guest" data-kp-welcome-bar-guest hidden>
+                <span class="kp-legacy-checkout__welcome-text">
+                    <span aria-hidden="true">&#128075;</span>
+                    <span data-kp-welcome-guest-text></span>
+                </span>
+                <button type="button" class="kp-legacy-checkout__welcome-logout" data-kp-account-created-undo><?php esc_html_e('Log out', 'krepling-pay-for-woocommerce'); ?></button>
+            </div>
+        <?php endif; ?>
+
+        <?php
+        /*
+         * Apple Pay express button + "or" divider at the top of the drawer
+         * (above the Sign in / Guest tabs and the saved card / address). Rendered
+         * only for the drawer render (the storefront classic checkout uses its own
+         * express surfaces) and only when Apple Pay is configured/available. The
+         * block is hidden by default and revealed by the drawer JS once the device
+         * actually supports Apple Pay, so non-Apple shoppers never see an orphan
+         * "or" divider. Reuses the existing Apple Pay engine unchanged.
+         */
+        if (
+            $kpApplePayEnabled &&
+            !empty($GLOBALS['krepling_drawer_render']) &&
+            function_exists('krepling_is_apple_pay_frontend_available') &&
+            krepling_is_apple_pay_frontend_available() &&
+            function_exists('krepling_get_apple_pay_markup')
+        ) :
+        ?>
+            <div class="kp-legacy-checkout__express" data-kp-express hidden>
+                <?php
+                // krepling_get_apple_pay_markup() returns markup that is already
+                // escaped internally.
+                echo krepling_get_apple_pay_markup('cart'); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+                ?>
+                <div class="kp-legacy-checkout__express-or" aria-hidden="true"><?php esc_html_e('or', 'krepling-pay-for-woocommerce'); ?></div>
+            </div>
+        <?php endif; ?>
+
+        <?php if (!$isAuthenticated) : ?>
+            <div class="kp-legacy-checkout__authtabs" data-kp-checkout-tabs role="tablist" aria-label="<?php esc_attr_e('Checkout method', 'krepling-pay-for-woocommerce'); ?>">
+                <button type="button" class="kp-legacy-checkout__authtab" data-kp-checkout-tab-btn="signin" role="tab" aria-selected="false">
+                    <?php esc_html_e('Sign in', 'krepling-pay-for-woocommerce'); ?>
+                </button>
+                <button type="button" class="kp-legacy-checkout__authtab is-active" data-kp-checkout-tab-btn="guest" role="tab" aria-selected="true">
+                    <?php esc_html_e('Guest checkout', 'krepling-pay-for-woocommerce'); ?>
+                </button>
+            </div>
+        <?php endif; ?>
 
         <?php if (!empty($checkout['is_pay_page'])) : ?>
             <div class="kp-legacy-checkout__notice">
@@ -252,6 +638,13 @@ $renderCurrencyDropdown = static function ($instanceKey) use ($canChangeCurrency
                         : esc_html__('Secure payment details are being prepared here before WooCommerce completes payment for this existing order.', 'krepling-pay-for-woocommerce');
                     ?>
                 </p>
+            </div>
+        <?php endif; ?>
+
+        <?php if ($kpNudgePromo) : ?>
+            <div class="kp-legacy-checkout__promo-banner" data-kp-promo-banner>
+                <span aria-hidden="true">&#9889;</span>
+                <?php esc_html_e('Sale — check out today for a limited-time offer', 'krepling-pay-for-woocommerce'); ?>
             </div>
         <?php endif; ?>
 
@@ -340,15 +733,17 @@ $renderCurrencyDropdown = static function ($instanceKey) use ($canChangeCurrency
                                 </dd>
                             </div>
                         <?php endif; ?>
-                        <?php if ($summaryShipping > 0) : ?>
-                            <div class="kp-legacy-checkout__summary-total-row">
-                                <dt><?php esc_html_e('Shipping', 'krepling-pay-for-woocommerce'); ?></dt>
-                                <dd>
+                        <div class="kp-legacy-checkout__summary-total-row">
+                            <dt><?php esc_html_e('Shipping', 'krepling-pay-for-woocommerce'); ?></dt>
+                            <dd>
+                                <?php if ($summaryShipping > 0) : ?>
                                     <span data-kp-summary-row-currency="shipping"><?php echo esc_html((string) ($orderSummary['currency_symbol'] ?? '$')); ?></span>
                                     <span data-kp-summary-row-value="shipping"><?php echo esc_html((string) ($orderSummary['shipping'] ?? '0.00')); ?></span>
-                                </dd>
-                            </div>
-                        <?php endif; ?>
+                                <?php else : ?>
+                                    <span class="kp-legacy-checkout__summary-free" data-kp-summary-row-free="shipping"><?php esc_html_e('Free', 'krepling-pay-for-woocommerce'); ?></span>
+                                <?php endif; ?>
+                            </dd>
+                        </div>
                         <?php if ($summaryTax > 0) : ?>
                             <div class="kp-legacy-checkout__summary-total-row">
                                 <dt><?php esc_html_e('Tax', 'krepling-pay-for-woocommerce'); ?></dt>
@@ -366,10 +761,21 @@ $renderCurrencyDropdown = static function ($instanceKey) use ($canChangeCurrency
                             </dd>
                         </div>
                     </dl>
+                    <?php if ($kpNudgeGift) : ?>
+                        <label class="kp-legacy-checkout__gift-row">
+                            <input type="checkbox" name="kp_order_is_gift" value="1" data-kp-gift-checkbox>
+                            <?php esc_html_e('This order is a gift', 'krepling-pay-for-woocommerce'); ?>
+                        </label>
+                    <?php endif; ?>
                 </div>
             </section>
 
             <div class="kp-legacy-checkout__main">
+                <div class="kp-legacy-checkout__create-banner" data-kp-create-banner hidden></div>
+                <?php /* Layout feedback item 7: shown when the always-clickable Pay button is
+                 * pressed with missing/invalid fields — lists what still needs fixing while
+                 * each section also highlights its own fields. Populated by payments.js. */ ?>
+                <div class="kp-legacy-checkout__pay-alert" data-kp-payment-validation role="alert" hidden></div>
                 <section class="kp-legacy-checkout__section kp-legacy-checkout__section--auth" data-kp-auth-root<?php echo $isAuthenticated ? ' hidden' : ''; ?>>
                     <div class="kp-legacy-checkout__section-head">
                         <div>
@@ -393,9 +799,27 @@ $renderCurrencyDropdown = static function ($instanceKey) use ($canChangeCurrency
                             </p>
                         </div>
                     <?php else : ?>
-                        <div class="kp-legacy-checkout__auth-panel krepling-smart-verification-flow" id="smartIdentifierFlow" data-kp-auth-verify-panel>
+                        <div class="kp-legacy-checkout__auth-panel krepling-smart-verification-flow" id="smartIdentifierFlow" data-kp-auth-verify-panel data-kp-auth-mode="signin">
+                            <div class="kp-legacy-checkout__field kp-legacy-checkout__signup-name-field" data-kp-signup-name-field>
+                                <label for="smartSignupName"><?php esc_html_e('Full name', 'krepling-pay-for-woocommerce'); ?></label>
+                                <input
+                                    id="smartSignupName"
+                                    type="text"
+                                    class="kp-legacy-checkout__input"
+                                    autocomplete="name"
+                                    placeholder="<?php esc_attr_e('Alex Carter', 'krepling-pay-for-woocommerce'); ?>"
+                                    data-kp-signup-name
+                                >
+                                <?php /* Create-account validation message (empty full name). */ ?>
+                                <p class="kp-legacy-checkout__error kp-legacy-checkout__error--below" data-kp-signup-name-error hidden></p>
+                            </div>
                             <div class="kp-legacy-checkout__field">
-                                <label for="smartIdentifierInput"><?php esc_html_e('Email or Phone Number', 'krepling-pay-for-woocommerce'); ?></label>
+                                <div class="kp-legacy-checkout__field-head">
+                                    <label for="smartIdentifierInput" id="smartIdentifierLabel"><?php esc_html_e('Email address', 'krepling-pay-for-woocommerce'); ?></label>
+                                    <button type="button" class="kp-legacy-checkout__use-instead" id="smartIdentifierModeToggle" data-mode-target="phone" data-kp-identifier-mode-toggle>
+                                        <?php esc_html_e('Use phone instead', 'krepling-pay-for-woocommerce'); ?>
+                                    </button>
+                                </div>
                                 <div class="kp-legacy-checkout__smart-group krepling-smart-identifier-group" id="smartIdentifierGroup">
                                     <input
                                         id="smartIdentifierInput"
@@ -432,7 +856,8 @@ $renderCurrencyDropdown = static function ($instanceKey) use ($canChangeCurrency
 
                             <div class="kp-legacy-checkout__actions">
                                 <button type="button" class="kp-legacy-checkout__button" id="smartIdentifierRequestOtpButton" data-kp-identifier-submit>
-                                    <?php esc_html_e('Continue', 'krepling-pay-for-woocommerce'); ?>
+                                    <span data-kp-auth-label="signin"><?php esc_html_e('Continue', 'krepling-pay-for-woocommerce'); ?></span>
+                                    <span data-kp-auth-label="create"><?php esc_html_e('Create account & continue', 'krepling-pay-for-woocommerce'); ?></span>
                                 </button>
                                 <button type="button" class="kp-legacy-checkout__button kp-legacy-checkout__button--secondary" data-kp-auth-show-login>
                                     <?php esc_html_e('Sign in with password', 'krepling-pay-for-woocommerce'); ?>
@@ -443,8 +868,8 @@ $renderCurrencyDropdown = static function ($instanceKey) use ($canChangeCurrency
                                 <div class="kp-legacy-checkout__otp-panels" id="smartOtpPanels">
                                     <div class="kp-legacy-checkout__otp-entry-panel" id="smartOtpEntryPanel">
                                         <div class="kp-legacy-checkout__otp-copy-block" id="SMSArea">
-                                            <h4 class="kp-legacy-checkout__otp-heading" id="smartOtpHeading"><?php esc_html_e('Use your saved information.', 'krepling-pay-for-woocommerce'); ?></h4>
-                                            <p class="kp-legacy-checkout__otp-copy" id="smartOtpCopy"><?php esc_html_e('We sent a 6-digit code to verify this checkout.', 'krepling-pay-for-woocommerce'); ?></p>
+                                            <h4 class="kp-legacy-checkout__otp-heading" id="smartOtpHeading"><?php esc_html_e('Enter your code', 'krepling-pay-for-woocommerce'); ?></h4>
+                                            <p class="kp-legacy-checkout__otp-copy" id="smartOtpCopy"><?php esc_html_e('Enter the code we sent to verify this checkout.', 'krepling-pay-for-woocommerce'); ?></p>
                                             <p class="kp-legacy-checkout__otp-note" id="smartOtpChannelNote" hidden></p>
                                         </div>
 
@@ -472,10 +897,14 @@ $renderCurrencyDropdown = static function ($instanceKey) use ($canChangeCurrency
 
                                         <p class="kp-legacy-checkout__error" id="verifySignupOtpError" data-kp-otp-error hidden></p>
 
+                                        <div class="kp-legacy-checkout__otp-foot">
+                                            <button type="button" class="kp-legacy-checkout__button kp-legacy-checkout__recovery-continue kp-legacy-checkout__otp-guest-continue" id="smartOtpContinueGuest"><?php esc_html_e('Continue as guest', 'krepling-pay-for-woocommerce'); ?></button>
+                                        </div>
+
                                         <div class="kp-legacy-checkout__otp-support" id="sendEmailForVerificationId">
                                             <span class="kp-legacy-checkout__otp-resend sms_content">
-                                                <span><?php esc_html_e("Didn't receive the code?", 'krepling-pay-for-woocommerce'); ?></span>
-                                                <a href="#" class="kp-legacy-checkout__otp-link" id="sendSmsOtpAgain" data-kp-otp-resend><?php esc_html_e('Send again', 'krepling-pay-for-woocommerce'); ?></a>
+                                                <span><?php esc_html_e("Didn't receive it?", 'krepling-pay-for-woocommerce'); ?></span>
+                                                <a href="#" class="kp-legacy-checkout__otp-link" id="sendSmsOtpAgain" data-kp-otp-resend><?php esc_html_e('Resend code', 'krepling-pay-for-woocommerce'); ?></a>
                                             </span>
                                             <span class="kp-legacy-checkout__otp-countdown countdown"></span>
                                             <div class="kp-legacy-checkout__otp-switch" id="smartOtpSwitchChannelCta" hidden>
@@ -484,7 +913,6 @@ $renderCurrencyDropdown = static function ($instanceKey) use ($canChangeCurrency
                                             <div class="kp-legacy-checkout__otp-recovery" id="smartOtpRecoveryCta" hidden>
                                                 <a href="#" class="kp-legacy-checkout__otp-link" id="smartOtpRecoveryLink"><?php esc_html_e("Can't access this code?", 'krepling-pay-for-woocommerce'); ?></a>
                                             </div>
-                                            <button type="button" class="kp-legacy-checkout__button kp-legacy-checkout__recovery-continue kp-legacy-checkout__otp-guest-continue" id="smartOtpContinueGuest"><?php esc_html_e('Continue without Sign in', 'krepling-pay-for-woocommerce'); ?></button>
                                         </div>
                                     </div>
 
@@ -535,6 +963,15 @@ $renderCurrencyDropdown = static function ($instanceKey) use ($canChangeCurrency
                                 <strong class="kp-legacy-checkout__verified-title"><?php esc_html_e('Verification complete.', 'krepling-pay-for-woocommerce'); ?></strong>
                                 <p class="kp-legacy-checkout__verified-copy"><?php esc_html_e('Continue below to confirm contact details, delivery address, and payment.', 'krepling-pay-for-woocommerce'); ?></p>
                             </div>
+
+                            <p class="kp-legacy-checkout__auth-foot" data-kp-auth-foot="signin">
+                                <?php esc_html_e('New to Krepling Pay?', 'krepling-pay-for-woocommerce'); ?>
+                                <button type="button" class="kp-legacy-checkout__auth-link" data-kp-auth-to-create><?php esc_html_e('Create an account', 'krepling-pay-for-woocommerce'); ?></button>
+                            </p>
+                            <p class="kp-legacy-checkout__auth-foot" data-kp-auth-foot="create">
+                                <?php esc_html_e('Already have an account?', 'krepling-pay-for-woocommerce'); ?>
+                                <button type="button" class="kp-legacy-checkout__auth-link" data-kp-auth-to-signin><?php esc_html_e('Sign in', 'krepling-pay-for-woocommerce'); ?></button>
+                            </p>
                         </div>
 
                         <div class="kp-legacy-checkout__auth-panel" data-kp-login-root hidden>
@@ -613,7 +1050,7 @@ $renderCurrencyDropdown = static function ($instanceKey) use ($canChangeCurrency
                 <section class="kp-legacy-checkout__section kp-legacy-checkout__section--contact" data-kp-contact-root<?php echo $isAuthenticated ? ' hidden' : ''; ?>>
                     <div class="kp-legacy-checkout__section-head">
                         <div>
-                            <h3><?php esc_html_e('Billing contact', 'krepling-pay-for-woocommerce'); ?></h3>
+                            <h3><?php esc_html_e('Contact', 'krepling-pay-for-woocommerce'); ?></h3>
                             <p class="kp-legacy-checkout__muted">
                                 <?php
                                 echo !empty($auth['is_authenticated'])
@@ -624,8 +1061,6 @@ $renderCurrencyDropdown = static function ($instanceKey) use ($canChangeCurrency
                         </div>
                         <span class="kp-legacy-checkout__badge"><?php esc_html_e('Contact', 'krepling-pay-for-woocommerce'); ?></span>
                     </div>
-
-                    <p class="kp-legacy-checkout__error" data-kp-contact-error hidden></p>
 
                     <div class="kp-legacy-checkout__contact-grid kp-legacy-checkout__contact-grid--legacy-guest">
                         <div id="full_name_feild" class="kp-legacy-checkout__field kp-legacy-checkout__field--wide kp-legacy-checkout__guest-full-name-field">
@@ -639,26 +1074,19 @@ $renderCurrencyDropdown = static function ($instanceKey) use ($canChangeCurrency
                                 value="<?php echo esc_attr($guestFullName); ?>"
                                 data-kp-contact-full-name
                             >
+                            <?php /* Message sits INSIDE the field so the field's bottom margin stays below it (tight to the input). */ ?>
+                            <p class="kp-legacy-checkout__error kp-legacy-checkout__error--below" data-kp-contact-error hidden></p>
                         </div>
 
-                        <div class="checkout-company_name kp-legacy-checkout__field kp-legacy-checkout__field--wide kp-legacy-checkout__guest-action-row" data-kp-contact-company-toggle-row<?php echo $guestCompany === '' ? '' : ' hidden'; ?>>
-                            <button type="button" class="common_btn kp-legacy-checkout__guest-action" id="addcompany_button" data-kp-contact-company-toggle>
-                                <?php esc_html_e('+ Add a company name', 'krepling-pay-for-woocommerce'); ?>
-                            </button>
-                        </div>
-
-                        <div id="addcompany" class="kp-legacy-checkout__field kp-legacy-checkout__field--wide" data-kp-contact-company-field<?php echo $guestCompany === '' ? ' hidden' : ''; ?>>
-                            <label for="companyName"><?php esc_html_e('Company', 'krepling-pay-for-woocommerce'); ?></label>
-                            <input
-                                id="companyName"
-                                type="text"
-                                class="kp-legacy-checkout__input filladdress-input"
-                                autocomplete="organization"
-                                placeholder="<?php esc_attr_e('Company Name (Optional)', 'krepling-pay-for-woocommerce'); ?>"
-                                value="<?php echo esc_attr($guestCompany); ?>"
-                                data-kp-contact-company
-                            >
-                        </div>
+                        <?php
+                        /* Merchant-toggleable field settings, controlled from the Krepling portal's
+                         * Checkout builder ("Fields & data collection" section). The Company name
+                         * field itself renders further down, inside the Delivery section, to match
+                         * the portal's live-preview ordering (Contact → Delivery incl. company → Payment). */
+                        $kp_field_settings = get_option('woocommerce_krepling_settings', []);
+                        $kp_company_field_required_by_rule = in_array('Company name', $kpRuleEffects['require_fields'], true);
+                        $kp_company_field_enabled = ($kp_company_field_required_by_rule) || (is_array($kp_field_settings) && ($kp_field_settings['field_company_enabled'] ?? 'no') === 'yes');
+                        ?>
 
                         <input
                             id="kp-contact-first-name"
@@ -687,6 +1115,24 @@ $renderCurrencyDropdown = static function ($instanceKey) use ($canChangeCurrency
                     </div>
 
                     <?php if (empty($auth['is_authenticated'])) : ?>
+                        <?php /* Drawer-only compact "Contact … / Change" card. Hidden by default
+                                 (the `hidden` attribute keeps it hidden in the full-page checkout,
+                                 which never sets the collapse flag). contact.js sets
+                                 data-kp-guest-contact-collapsed on the [data-kp-checkout-tab] view
+                                 to reveal it and fold away the Full Name (contact) + Email (auth)
+                                 entry, mirroring the guest address and new-card collapse. */ ?>
+                        <div class="kp-legacy-checkout__field kp-legacy-checkout__field--wide kp-legacy-checkout__guest-contact-summary" data-kp-guest-contact-summary hidden>
+                            <button type="button" class="kp-legacy-checkout__guest-address-card kp-legacy-checkout__contact-summary-card" data-kp-guest-contact-change aria-label="<?php esc_attr_e('Change contact details', 'krepling-pay-for-woocommerce'); ?>">
+                                <span class="kp-legacy-checkout__review-ico" aria-hidden="true">&#9993;&#65039;</span>
+                                <span class="kp-legacy-checkout__review-body">
+                                    <span class="kp-legacy-checkout__review-lab"><?php esc_html_e('Contact', 'krepling-pay-for-woocommerce'); ?></span>
+                                    <span class="kp-legacy-checkout__review-val" data-kp-guest-contact-summary-name></span>
+                                    <span class="kp-legacy-checkout__review-val kp-legacy-checkout__review-val--sub" data-kp-guest-contact-summary-email></span>
+                                </span>
+                                <span class="kp-legacy-checkout__review-edit"><?php esc_html_e('Change', 'krepling-pay-for-woocommerce'); ?></span>
+                            </button>
+                        </div>
+
                         <div class="kp-legacy-checkout__signup-verification" data-kp-signup-root hidden>
                             <div class="kp-legacy-checkout__signup-head">
                                 <div>
@@ -741,12 +1187,43 @@ $renderCurrencyDropdown = static function ($instanceKey) use ($canChangeCurrency
                     data-kp-address-root
                     <?php echo (!empty($auth['is_authenticated']) && $hasSavedAddresses) ? ' data-kp-address-expanded="false"' : ''; ?>
                 >
+                    <?php
+                    $kpDefaultAddressSummary = '';
+                    if (!empty($auth['is_authenticated']) && $hasSavedAddresses) {
+                        $kpSummaryAddress = null;
+                        foreach ($savedAddresses as $kpAddr) {
+                            if (absint($kpAddr['id'] ?? 0) === $defaultAddressId || !empty($kpAddr['is_default'])) {
+                                $kpSummaryAddress = $kpAddr;
+                                break;
+                            }
+                        }
+                        if ($kpSummaryAddress === null) {
+                            $kpSummaryAddress = reset($savedAddresses) ?: null;
+                        }
+                        if (is_array($kpSummaryAddress)) {
+                            $kpDefaultAddressSummary = trim(implode(', ', array_filter([
+                                (string) ($kpSummaryAddress['shipping']['line1'] ?? ''),
+                                (string) ($kpSummaryAddress['shipping']['city'] ?? ''),
+                                (string) ($kpSummaryAddress['shipping']['zip'] ?? ''),
+                            ])));
+                        }
+                    }
+                    ?>
                     <div
                         class="kp-legacy-checkout__section-head"
                         <?php echo (!empty($auth['is_authenticated']) && $hasSavedAddresses) ? 'data-kp-address-toggle role="button" tabindex="0" aria-controls="kp-delivery-address-panel" aria-expanded="false"' : ''; ?>
                     >
-                        <h3><?php echo (!empty($auth['is_authenticated']) && $hasSavedAddresses) ? esc_html__('Delivery Address', 'krepling-pay-for-woocommerce') : esc_html__('Address', 'krepling-pay-for-woocommerce'); ?></h3>
-                        <span class="kp-legacy-checkout__badge"><?php esc_html_e('Address', 'krepling-pay-for-woocommerce'); ?></span>
+                        <?php if (!empty($auth['is_authenticated']) && $hasSavedAddresses) : ?>
+                            <span class="kp-legacy-checkout__review-ico" aria-hidden="true">&#128205;</span>
+                            <span class="kp-legacy-checkout__review-body">
+                                <span class="kp-legacy-checkout__review-lab"><?php esc_html_e('Deliver to', 'krepling-pay-for-woocommerce'); ?></span>
+                                <span class="kp-legacy-checkout__review-val" data-kp-address-summary-line><?php echo esc_html($kpDefaultAddressSummary); ?></span>
+                            </span>
+                            <span class="kp-legacy-checkout__review-edit"><?php esc_html_e('Change', 'krepling-pay-for-woocommerce'); ?></span>
+                        <?php else : ?>
+                            <h3><?php esc_html_e('Delivery', 'krepling-pay-for-woocommerce'); ?></h3>
+                            <span class="kp-legacy-checkout__badge"><?php esc_html_e('Delivery', 'krepling-pay-for-woocommerce'); ?></span>
+                        <?php endif; ?>
                     </div>
                     <?php if (!empty($auth['is_authenticated']) && $hasSavedAddresses) : ?>
                         <div id="kp-delivery-address-panel" class="kp-legacy-checkout__address-panel" data-kp-address-panel>
@@ -911,104 +1388,7 @@ $renderCurrencyDropdown = static function ($instanceKey) use ($canChangeCurrency
                                     </div>
                                 </div>
 
-                                <label class="kp-legacy-checkout__checkbox">
-                                    <input
-                                        type="checkbox"
-                                        value="1"
-                                        <?php checked($sameBillingShipping); ?>
-                                        data-kp-same-billing
-                                    >
-                                    <span><?php esc_html_e('Billing address same as shipping', 'krepling-pay-for-woocommerce'); ?></span>
-                                </label>
-
-                                <div class="kp-legacy-checkout__address-form-grid" data-kp-manual-billing-panel<?php echo $sameBillingShipping ? ' hidden' : ''; ?>>
-                                    <div class="kp-legacy-checkout__field kp-legacy-checkout__field--wide">
-                                        <label for="kp-billing-address-1"><?php esc_html_e('Billing address', 'krepling-pay-for-woocommerce'); ?></label>
-                                        <input
-                                            id="kp-billing-address-1"
-                                            type="text"
-                                            class="kp-legacy-checkout__input"
-                                            autocomplete="billing address-line1"
-                                            value="<?php echo esc_attr((string) ($manualBilling['line1'] ?? '')); ?>"
-                                            data-kp-billing-line1
-                                        >
-                                    </div>
-
-                                    <div class="kp-legacy-checkout__field kp-legacy-checkout__field--wide kp-legacy-checkout__guest-action-row" data-kp-billing-line2-toggle-row<?php echo empty($manualBilling['line2']) ? '' : ' hidden'; ?>>
-                                        <button type="button" class="kp-legacy-checkout__guest-action" data-kp-billing-line2-toggle>
-                                            <?php esc_html_e('+ Add an additional billing address', 'krepling-pay-for-woocommerce'); ?>
-                                        </button>
-                                    </div>
-
-                                    <div class="kp-legacy-checkout__field kp-legacy-checkout__field--wide" data-kp-billing-line2-field<?php echo empty($manualBilling['line2']) ? ' hidden' : ''; ?>>
-                                        <label for="kp-billing-address-2"><?php esc_html_e('Apartment, suite, unit, etc. (optional)', 'krepling-pay-for-woocommerce'); ?></label>
-                                        <input
-                                            id="kp-billing-address-2"
-                                            type="text"
-                                            class="kp-legacy-checkout__input"
-                                            autocomplete="billing address-line2"
-                                            value="<?php echo esc_attr((string) ($manualBilling['line2'] ?? '')); ?>"
-                                            data-kp-billing-line2
-                                        >
-                                    </div>
-
-                                    <div class="kp-legacy-checkout__field">
-                                        <label for="kp-billing-city"><?php esc_html_e('City', 'krepling-pay-for-woocommerce'); ?></label>
-                                        <input
-                                            id="kp-billing-city"
-                                            type="text"
-                                            class="kp-legacy-checkout__input"
-                                            autocomplete="billing address-level2"
-                                            value="<?php echo esc_attr((string) ($manualBilling['city'] ?? '')); ?>"
-                                            data-kp-billing-city
-                                        >
-                                    </div>
-
-                                    <div class="kp-legacy-checkout__field">
-                                        <label for="kp-billing-state"><?php esc_html_e('State / Province', 'krepling-pay-for-woocommerce'); ?></label>
-                                        <input
-                                            id="kp-billing-state"
-                                            type="text"
-                                            class="kp-legacy-checkout__input"
-                                            autocomplete="billing address-level1"
-                                            value="<?php echo esc_attr((string) ($manualBilling['state'] ?? '')); ?>"
-                                            data-kp-billing-state
-                                        >
-                                    </div>
-
-                                    <div class="kp-legacy-checkout__field">
-                                        <label for="kp-billing-zip"><?php esc_html_e('ZIP / Postal code', 'krepling-pay-for-woocommerce'); ?></label>
-                                        <input
-                                            id="kp-billing-zip"
-                                            type="text"
-                                            class="kp-legacy-checkout__input"
-                                            autocomplete="billing postal-code"
-                                            value="<?php echo esc_attr((string) ($manualBilling['zip'] ?? '')); ?>"
-                                            data-kp-billing-zip
-                                        >
-                                    </div>
-
-                                    <div class="kp-legacy-checkout__field">
-                                        <label for="kp-billing-country"><?php esc_html_e('Country', 'krepling-pay-for-woocommerce'); ?></label>
-                                        <select
-                                            id="kp-billing-country"
-                                            class="kp-legacy-checkout__input"
-                                            autocomplete="billing country"
-                                            data-kp-billing-country
-                                        >
-                                            <option value=""><?php esc_html_e('Select a country', 'krepling-pay-for-woocommerce'); ?></option>
-                                            <?php foreach ($countryOptions as $countryOption) : ?>
-                                                <?php
-                                                $countryCode = strtoupper((string) ($countryOption['code'] ?? ''));
-                                                $countryLabel = (string) ($countryOption['label'] ?? '');
-                                                ?>
-                                                <option value="<?php echo esc_attr($countryCode); ?>"<?php selected(strtoupper((string) ($manualBilling['country'] ?? '')), $countryCode); ?>>
-                                                    <?php echo esc_html($countryLabel); ?>
-                                                </option>
-                                            <?php endforeach; ?>
-                                        </select>
-                                    </div>
-                                </div>
+                                <?php /* Billing address checkbox + fields intentionally omitted: TSYS treats billing and shipping as one address, so billing always = shipping. addresses.js defaults isSameBilling to true when no [data-kp-same-billing] checkbox is present, copies shipping into billing, and skips billing validation; the addAddress/updateAddress payload sends is_sameBillingShipping=1 with billing = shipping. */ ?>
 
                                 <div class="kp-legacy-checkout__address-toolbar">
                                     <button type="button" class="kp-legacy-checkout__button" data-kp-address-save>
@@ -1113,98 +1493,7 @@ $renderCurrencyDropdown = static function ($instanceKey) use ($canChangeCurrency
                                     </div>
                                 </div>
 
-                                <label class="kp-legacy-checkout__checkbox">
-                                    <input
-                                        type="checkbox"
-                                        value="1"
-                                        <?php checked($sameBillingShipping); ?>
-                                        data-kp-same-billing
-                                    >
-                                    <span><?php esc_html_e('Billing address is the same as shipping', 'krepling-pay-for-woocommerce'); ?></span>
-                                </label>
-
-                                <div class="kp-legacy-checkout__address-form-grid" data-kp-manual-billing-panel<?php echo $sameBillingShipping ? ' hidden' : ''; ?>>
-                                    <div class="kp-legacy-checkout__field kp-legacy-checkout__field--wide">
-                                        <label for="kp-billing-address-1"><?php esc_html_e('Billing address', 'krepling-pay-for-woocommerce'); ?></label>
-                                        <input
-                                            id="kp-billing-address-1"
-                                            type="text"
-                                            class="kp-legacy-checkout__input"
-                                            autocomplete="billing address-line1"
-                                            value="<?php echo esc_attr((string) ($manualBilling['line1'] ?? '')); ?>"
-                                            data-kp-billing-line1
-                                        >
-                                    </div>
-
-                                    <div class="kp-legacy-checkout__field kp-legacy-checkout__field--wide">
-                                        <label for="kp-billing-address-2"><?php esc_html_e('Apartment, suite, unit, etc. (optional)', 'krepling-pay-for-woocommerce'); ?></label>
-                                        <input
-                                            id="kp-billing-address-2"
-                                            type="text"
-                                            class="kp-legacy-checkout__input"
-                                            autocomplete="billing address-line2"
-                                            value="<?php echo esc_attr((string) ($manualBilling['line2'] ?? '')); ?>"
-                                            data-kp-billing-line2
-                                        >
-                                    </div>
-
-                                    <div class="kp-legacy-checkout__field">
-                                        <label for="kp-billing-city"><?php esc_html_e('City', 'krepling-pay-for-woocommerce'); ?></label>
-                                        <input
-                                            id="kp-billing-city"
-                                            type="text"
-                                            class="kp-legacy-checkout__input"
-                                            autocomplete="billing address-level2"
-                                            value="<?php echo esc_attr((string) ($manualBilling['city'] ?? '')); ?>"
-                                            data-kp-billing-city
-                                        >
-                                    </div>
-
-                                    <div class="kp-legacy-checkout__field">
-                                        <label for="kp-billing-state"><?php esc_html_e('State / Province', 'krepling-pay-for-woocommerce'); ?></label>
-                                        <input
-                                            id="kp-billing-state"
-                                            type="text"
-                                            class="kp-legacy-checkout__input"
-                                            autocomplete="billing address-level1"
-                                            value="<?php echo esc_attr((string) ($manualBilling['state'] ?? '')); ?>"
-                                            data-kp-billing-state
-                                        >
-                                    </div>
-
-                                    <div class="kp-legacy-checkout__field">
-                                        <label for="kp-billing-zip"><?php esc_html_e('ZIP / Postal code', 'krepling-pay-for-woocommerce'); ?></label>
-                                        <input
-                                            id="kp-billing-zip"
-                                            type="text"
-                                            class="kp-legacy-checkout__input"
-                                            autocomplete="billing postal-code"
-                                            value="<?php echo esc_attr((string) ($manualBilling['zip'] ?? '')); ?>"
-                                            data-kp-billing-zip
-                                        >
-                                    </div>
-
-                                    <div class="kp-legacy-checkout__field">
-                                        <label for="kp-billing-country"><?php esc_html_e('Country', 'krepling-pay-for-woocommerce'); ?></label>
-                                        <select
-                                            id="kp-billing-country"
-                                            class="kp-legacy-checkout__input"
-                                            autocomplete="billing country"
-                                            data-kp-billing-country
-                                        >
-                                            <option value=""><?php esc_html_e('Select a country', 'krepling-pay-for-woocommerce'); ?></option>
-                                            <?php foreach ($countryOptions as $countryOption) : ?>
-                                                <?php
-                                                $countryCode = strtoupper((string) ($countryOption['code'] ?? ''));
-                                                $countryLabel = (string) ($countryOption['label'] ?? '');
-                                                ?>
-                                                <option value="<?php echo esc_attr($countryCode); ?>"<?php selected(strtoupper((string) ($manualBilling['country'] ?? '')), $countryCode); ?>>
-                                                    <?php echo esc_html($countryLabel); ?>
-                                                </option>
-                                            <?php endforeach; ?>
-                                        </select>
-                                    </div>
-                                </div>
+                                <?php /* Billing address checkbox + fields intentionally omitted: TSYS treats billing and shipping as one address, so billing always = shipping. addresses.js defaults isSameBilling to true when no [data-kp-same-billing] checkbox is present (copies shipping into billing, skips billing validation, sends is_sameBillingShipping=1). */ ?>
 
                                 <div class="kp-legacy-checkout__address-toolbar">
                                     <button type="button" class="kp-legacy-checkout__button" data-kp-address-save>
@@ -1213,11 +1502,50 @@ $renderCurrencyDropdown = static function ($instanceKey) use ($canChangeCurrency
                                 </div>
                             </div>
                         <?php else : ?>
-                            <p class="kp-legacy-checkout__error" data-kp-address-error hidden></p>
+                            <?php /* Address validation message [data-kp-address-error] sits tight under the Delivery Address input below. */ ?>
                             <p class="kp-legacy-checkout__status" data-kp-address-status hidden></p>
 
                             <div class="kp-legacy-checkout__address-form kp-legacy-checkout__address-form--legacy-guest" data-kp-manual-address-form>
-                                <div class="checkout-delivery kp-legacy-checkout__guest-delivery">
+                                <div class="checkout-delivery kp-legacy-checkout__guest-delivery" data-kp-guest-address-block data-kp-guest-collapsed="false">
+                                    <div class="kp-legacy-checkout__guest-address-fields" data-kp-guest-address-fields>
+                                    <?php if ($kp_company_field_enabled) : ?>
+                                        <div id="company_name_field" class="kp-legacy-checkout__field kp-legacy-checkout__field--wide">
+                                            <label for="kp-company-name"><?php esc_html_e('Company name', 'krepling-pay-for-woocommerce'); ?></label>
+                                            <input
+                                                id="kp-company-name"
+                                                type="text"
+                                                class="kp-legacy-checkout__input"
+                                                autocomplete="organization"
+                                                placeholder="<?php echo esc_attr($kp_company_field_required_by_rule ? __('Company', 'krepling-pay-for-woocommerce') : __('Company (optional)', 'krepling-pay-for-woocommerce')); ?>"
+                                                value="<?php echo esc_attr($guestCompany); ?>"
+                                                data-kp-contact-company
+                                                <?php echo $kp_company_field_required_by_rule ? ' required aria-required="true"' : ''; ?>
+                                            >
+                                        </div>
+                                    <?php endif; ?>
+                                    <div class="kp-legacy-checkout__field kp-legacy-checkout__field--wide kp-legacy-checkout__guest-country-field">
+                                        <label for="countryManually"><?php esc_html_e('Country / region', 'krepling-pay-for-woocommerce'); ?></label>
+                                        <div class="state-select country1" id="registerCountry">
+                                            <select
+                                                id="countryManually"
+                                                class="kp-legacy-checkout__input"
+                                                autocomplete="country"
+                                                data-kp-shipping-country
+                                            >
+                                                <option value=""><?php esc_html_e('Select a country', 'krepling-pay-for-woocommerce'); ?></option>
+                                                <?php foreach ($countryOptions as $countryOption) : ?>
+                                                    <?php
+                                                    $countryCode = strtoupper((string) ($countryOption['code'] ?? ''));
+                                                    $countryLabel = (string) ($countryOption['label'] ?? '');
+                                                    ?>
+                                                    <option value="<?php echo esc_attr($countryCode); ?>"<?php selected(strtoupper((string) ($manualShipping['country'] ?? '')), $countryCode); ?>>
+                                                        <?php echo esc_html($countryLabel); ?>
+                                                    </option>
+                                                <?php endforeach; ?>
+                                            </select>
+                                        </div>
+                                        <span class="kp-legacy-checkout__error kp-legacy-checkout__field-error" data-kp-addr-error="country" hidden></span>
+                                    </div>
                                     <div class="kp-legacy-checkout__field kp-legacy-checkout__field--wide">
                                         <form id="address-form" class="kp-legacy-checkout__guest-address-search-form">
                                             <label for="registerSearchAddress"><?php esc_html_e('Delivery Address', 'krepling-pay-for-woocommerce'); ?></label>
@@ -1231,6 +1559,8 @@ $renderCurrencyDropdown = static function ($instanceKey) use ($canChangeCurrency
                                                 value="<?php echo esc_attr((string) ($manualShipping['line1'] ?? '')); ?>"
                                             >
                                             <span id="searchAddressError" class="kp-legacy-checkout__error kp-legacy-checkout__error--inline"></span>
+                                            <?php /* Validation message sits tight under the Delivery Address input. */ ?>
+                                            <p class="kp-legacy-checkout__error kp-legacy-checkout__error--below" data-kp-address-error hidden></p>
 
                                             <div class="add_additional_unitAddress kp-legacy-checkout__guest-action-row">
                                                 <button type="button" class="common_btn kp-legacy-checkout__guest-action" id="addinformation_button">
@@ -1239,19 +1569,34 @@ $renderCurrencyDropdown = static function ($instanceKey) use ($canChangeCurrency
                                             </div>
 
                                             <div id="additional_information" class="kp-legacy-checkout__field kp-legacy-checkout__field--wide" style="display:none;">
+                                                <label for="registerUnitAddress"><?php esc_html_e('Apt, Unit, Suite (Optional)', 'krepling-pay-for-woocommerce'); ?></label>
                                                 <input
                                                     id="registerUnitAddress"
                                                     type="text"
                                                     class="kp-legacy-checkout__input filladdress-input optadd"
                                                     autocomplete="address-line2"
                                                     maxlength="20"
-                                                    placeholder="<?php esc_attr_e('# Apt, Unit, Suite (Optional)', 'krepling-pay-for-woocommerce'); ?>"
+                                                    placeholder="<?php esc_attr_e('e.g. Apt 4B', 'krepling-pay-for-woocommerce'); ?>"
                                                     value="<?php echo esc_attr((string) ($manualShipping['line2'] ?? '')); ?>"
                                                 >
                                             </div>
                                         </form>
 
                                         <form id="address-form2" class="address-form2 kp-legacy-checkout__guest-manual-form" style="display:none;">
+                                            <?php
+                                            /*
+                                             * Layout feedback item 8: the "back to search" toggle sits at the TOP
+                                             * of the manual form (just under Country / region), relabelled from
+                                             * "Search address". Its display is still toggled by id (#searchAddress)
+                                             * in addresses.js, so its new position doesn't change the behaviour.
+                                             */
+                                            ?>
+                                            <div class="kp-legacy-checkout__guest-address-toggles kp-legacy-checkout__guest-address-toggles--top">
+                                                <button type="button" class="search-dilvery-button kp-legacy-checkout__guest-address-toggle kp-legacy-checkout__guest-address-toggle--back" id="searchAddress" style="display:none;">
+                                                    <span class="kp-legacy-checkout__guest-address-toggle-arrow" aria-hidden="true">&#8592;</span>
+                                                    <?php esc_html_e('Back to address search', 'krepling-pay-for-woocommerce'); ?>
+                                                </button>
+                                            </div>
                                             <label for="address1"><?php esc_html_e('Address Line 1', 'krepling-pay-for-woocommerce'); ?></label>
                                             <input
                                                 id="address1"
@@ -1263,14 +1608,24 @@ $renderCurrencyDropdown = static function ($instanceKey) use ($canChangeCurrency
                                                 value="<?php echo esc_attr((string) ($manualShipping['line1'] ?? '')); ?>"
                                                 data-kp-shipping-line1
                                             >
+                                            <span class="kp-legacy-checkout__error kp-legacy-checkout__field-error" data-kp-addr-error="line1" hidden></span>
 
-                                            <div class="add_additional_shippingAddress kp-legacy-checkout__guest-action-row" data-kp-shipping-line2-toggle-row<?php echo empty($manualShipping['line2']) ? '' : ' hidden'; ?>>
+                                            <?php
+                                            /* Merchant-toggleable "Address line 2 always visible" setting from the
+                                             * Krepling portal's Checkout builder. Off (default): collapsed behind
+                                             * the "+ Add" link, exactly as before. On: skip the collapse and show
+                                             * the field permanently, same as if a saved line2 value already existed. */
+                                            $kp_address_line2_forced_open = in_array('Address line 2', $kpRuleEffects['require_fields'], true)
+                                                || (is_array($kp_field_settings) && ($kp_field_settings['field_address_line2_enabled'] ?? 'no') === 'yes');
+                                            $kp_address_line2_has_content = !empty($manualShipping['line2']) || $kp_address_line2_forced_open;
+                                            ?>
+                                            <div class="add_additional_shippingAddress kp-legacy-checkout__guest-action-row" data-kp-shipping-line2-toggle-row<?php echo $kp_address_line2_has_content ? ' hidden' : ''; ?>>
                                                 <button type="button" class="common_btn kp-legacy-checkout__guest-action" id="additional_shippingAddress" data-kp-shipping-line2-toggle>
                                                     <?php esc_html_e('+ Add an additional shipping address', 'krepling-pay-for-woocommerce'); ?>
                                                 </button>
                                             </div>
 
-                                            <div class="optional_shipping_address kp-legacy-checkout__field kp-legacy-checkout__field--wide" data-kp-shipping-line2-field<?php echo empty($manualShipping['line2']) ? ' hidden' : ''; ?>>
+                                            <div class="optional_shipping_address kp-legacy-checkout__field kp-legacy-checkout__field--wide" data-kp-shipping-line2-field<?php echo $kp_address_line2_has_content ? '' : ' hidden'; ?>>
                                                 <label for="address2"><?php esc_html_e('Address Line 2 (Optional)', 'krepling-pay-for-woocommerce'); ?></label>
                                                 <input
                                                     id="address2"
@@ -1284,71 +1639,49 @@ $renderCurrencyDropdown = static function ($instanceKey) use ($canChangeCurrency
                                                 >
                                             </div>
 
+                                            <div class="kp-legacy-checkout__field kp-legacy-checkout__field--wide">
+                                                <label for="registerCity"><?php esc_html_e('City', 'krepling-pay-for-woocommerce'); ?></label>
+                                                <input
+                                                    id="registerCity"
+                                                    type="text"
+                                                    class="kp-legacy-checkout__input filladdress-input"
+                                                    autocomplete="address-level2"
+                                                    maxlength="120"
+                                                    placeholder="<?php esc_attr_e('City', 'krepling-pay-for-woocommerce'); ?>"
+                                                    value="<?php echo esc_attr((string) ($manualShipping['city'] ?? '')); ?>"
+                                                    data-kp-shipping-city
+                                                >
+                                                <span class="kp-legacy-checkout__error kp-legacy-checkout__field-error" data-kp-addr-error="city" hidden></span>
+                                            </div>
+
                                             <div class="kp-legacy-checkout__guest-address-row kp-legacy-checkout__guest-address-row--compact">
                                                 <div class="kp-legacy-checkout__field">
-                                                    <label for="countryManually"><?php esc_html_e('Country', 'krepling-pay-for-woocommerce'); ?></label>
-                                                    <div class="state-select country1" id="registerCountry">
-                                                        <select
-                                                            id="countryManually"
-                                                            class="kp-legacy-checkout__input"
-                                                            autocomplete="country"
-                                                            data-kp-shipping-country
-                                                        >
-                                                            <option value=""><?php esc_html_e('Select a country', 'krepling-pay-for-woocommerce'); ?></option>
-                                                            <?php foreach ($countryOptions as $countryOption) : ?>
-                                                                <?php
-                                                                $countryCode = strtoupper((string) ($countryOption['code'] ?? ''));
-                                                                $countryLabel = (string) ($countryOption['label'] ?? '');
-                                                                ?>
-                                                                <option value="<?php echo esc_attr($countryCode); ?>"<?php selected(strtoupper((string) ($manualShipping['country'] ?? '')), $countryCode); ?>>
-                                                                    <?php echo esc_html($countryLabel); ?>
-                                                                </option>
-                                                            <?php endforeach; ?>
-                                                        </select>
-                                                    </div>
+                                                    <label for="registerState"><?php esc_html_e('State / Province / County', 'krepling-pay-for-woocommerce'); ?></label>
+                                                    <input
+                                                        id="registerState"
+                                                        type="text"
+                                                        class="kp-legacy-checkout__input"
+                                                        autocomplete="address-level1"
+                                                        placeholder="<?php esc_attr_e('State / Province / County', 'krepling-pay-for-woocommerce'); ?>"
+                                                        value="<?php echo esc_attr((string) ($manualShipping['state'] ?? '')); ?>"
+                                                        data-kp-shipping-state
+                                                    >
+                                                    <span class="kp-legacy-checkout__error kp-legacy-checkout__field-error" data-kp-addr-error="state" hidden></span>
                                                 </div>
 
                                                 <div class="kp-legacy-checkout__field">
-                                                    <label for="registerZip"><?php esc_html_e('Zip Code', 'krepling-pay-for-woocommerce'); ?></label>
+                                                    <label for="registerZip"><?php esc_html_e('Zip / Postcode', 'krepling-pay-for-woocommerce'); ?></label>
                                                     <input
                                                         id="registerZip"
                                                         type="text"
                                                         class="kp-legacy-checkout__input"
                                                         autocomplete="postal-code"
                                                         maxlength="20"
-                                                        placeholder="<?php esc_attr_e('e.g. 12345', 'krepling-pay-for-woocommerce'); ?>"
+                                                        placeholder="<?php esc_attr_e('e.g. M1P 5J1', 'krepling-pay-for-woocommerce'); ?>"
                                                         value="<?php echo esc_attr((string) ($manualShipping['zip'] ?? '')); ?>"
                                                         data-kp-shipping-zip
                                                     >
-                                                </div>
-                                            </div>
-
-                                            <div class="kp-legacy-checkout__guest-address-row kp-legacy-checkout__guest-address-row--compact">
-                                                <div class="kp-legacy-checkout__field">
-                                                    <label for="registerState"><?php esc_html_e('State', 'krepling-pay-for-woocommerce'); ?></label>
-                                                    <input
-                                                        id="registerState"
-                                                        type="text"
-                                                        class="kp-legacy-checkout__input"
-                                                        autocomplete="address-level1"
-                                                        placeholder="<?php esc_attr_e('State', 'krepling-pay-for-woocommerce'); ?>"
-                                                        value="<?php echo esc_attr((string) ($manualShipping['state'] ?? '')); ?>"
-                                                        data-kp-shipping-state
-                                                    >
-                                                </div>
-
-                                                <div class="kp-legacy-checkout__field">
-                                                    <label for="registerCity"><?php esc_html_e('City', 'krepling-pay-for-woocommerce'); ?></label>
-                                                    <input
-                                                        id="registerCity"
-                                                        type="text"
-                                                        class="kp-legacy-checkout__input filladdress-input"
-                                                        autocomplete="address-level2"
-                                                        maxlength="120"
-                                                        placeholder="<?php esc_attr_e('City', 'krepling-pay-for-woocommerce'); ?>"
-                                                        value="<?php echo esc_attr((string) ($manualShipping['city'] ?? '')); ?>"
-                                                        data-kp-shipping-city
-                                                    >
+                                                    <span class="kp-legacy-checkout__error kp-legacy-checkout__field-error" data-kp-addr-error="zip" hidden></span>
                                                 </div>
                                             </div>
                                         </form>
@@ -1357,10 +1690,20 @@ $renderCurrencyDropdown = static function ($instanceKey) use ($canChangeCurrency
                                             <button type="button" class="search-dilvery-button kp-legacy-checkout__guest-address-toggle" id="cantFind-button">
                                                 <?php esc_html_e('Enter address manually', 'krepling-pay-for-woocommerce'); ?>
                                             </button>
-                                            <button type="button" class="search-dilvery-button kp-legacy-checkout__guest-address-toggle" id="searchAddress" style="display:none;">
-                                                <?php esc_html_e('Search address', 'krepling-pay-for-woocommerce'); ?>
-                                            </button>
+                                            <?php /* Layout feedback item 8: the "back to search" toggle moved to the top of #address-form2 (relabelled "Back to address search"). */ ?>
                                         </div>
+                                    </div>
+                                    </div>
+
+                                    <div class="kp-legacy-checkout__field kp-legacy-checkout__field--wide kp-legacy-checkout__guest-address-summary" data-kp-guest-address-summary>
+                                        <button type="button" class="kp-legacy-checkout__guest-address-card" data-kp-guest-address-change aria-label="<?php esc_attr_e('Change delivery address', 'krepling-pay-for-woocommerce'); ?>">
+                                            <span class="kp-legacy-checkout__review-ico" aria-hidden="true">&#128205;</span>
+                                            <span class="kp-legacy-checkout__review-body">
+                                                <span class="kp-legacy-checkout__review-lab"><?php esc_html_e('Deliver to', 'krepling-pay-for-woocommerce'); ?></span>
+                                                <span class="kp-legacy-checkout__review-val" data-kp-guest-address-summary-line></span>
+                                            </span>
+                                            <span class="kp-legacy-checkout__review-edit"><?php esc_html_e('Change', 'krepling-pay-for-woocommerce'); ?></span>
+                                        </button>
                                     </div>
                                 </div>
                             </div>
@@ -1403,15 +1746,65 @@ $renderCurrencyDropdown = static function ($instanceKey) use ($canChangeCurrency
                         </p>
 
                         <?php if ($showSavedPaymentMethods) : ?>
-                            <div class="kp-legacy-checkout__saved-cards" data-kp-saved-cards-root>
-                                <div class="kp-legacy-checkout__saved-cards-head">
-                                    <h4 class="kp-legacy-checkout__saved-cards-title"><?php esc_html_e('Saved cards', 'krepling-pay-for-woocommerce'); ?></h4>
+                            <?php
+                            $kpDefaultPm = null;
+                            foreach ($savedPaymentMethods as $kpPm) {
+                                if (!empty($kpPm['is_default'])) {
+                                    $kpDefaultPm = $kpPm;
+                                    break;
+                                }
+                            }
+                            if ($kpDefaultPm === null) {
+                                $kpDefaultPm = reset($savedPaymentMethods) ?: null;
+                            }
+                            $kpCardSummary = '';
+                            $kpCardBrandSlug = '';
+                            $kpCardMasked = '';
+                            if (is_array($kpDefaultPm)) {
+                                // Map raw provider codes ("X", "V"…) to a logo slug + readable label.
+                                $kpCardBrandSlug = function_exists('krepling_subscriptions_card_brand_slug')
+                                    ? krepling_subscriptions_card_brand_slug($kpDefaultPm['card_type'] ?? '')
+                                    : '';
+                                $kpCardBrandLabel = function_exists('krepling_subscriptions_format_card_brand_label')
+                                    ? krepling_subscriptions_format_card_brand_label($kpDefaultPm['card_type'] ?? '')
+                                    : ucwords(strtolower(trim((string) ($kpDefaultPm['card_type'] ?? ''))));
+                                $kpLast4 = (string) ($kpDefaultPm['last4'] ?? '');
+                                $kpExpiry = (string) ($kpDefaultPm['expiry_date'] ?? '');
+                                $kpCardMasked = trim(
+                                    ($kpLast4 !== '' ? '•••• ' . $kpLast4 : '')
+                                    . ($kpExpiry !== '' ? ' · exp ' . $kpExpiry : '')
+                                );
+                                // Fallback text (used only when there's no logo for the brand).
+                                $kpCardSummary = trim(($kpCardBrandLabel !== '' ? $kpCardBrandLabel : 'Card') . ' ' . $kpCardMasked);
+                            }
+                            ?>
+                            <div class="kp-legacy-checkout__saved-cards" data-kp-saved-cards-root data-kp-cards-expanded="false">
+                                <div class="kp-legacy-checkout__saved-cards-head kp-legacy-checkout__card-summary" data-kp-card-change role="button" tabindex="0">
+                                    <span class="kp-legacy-checkout__review-ico" aria-hidden="true">&#128179;</span>
+                                    <span class="kp-legacy-checkout__review-body">
+                                        <span class="kp-legacy-checkout__review-lab"><?php esc_html_e('Pay with', 'krepling-pay-for-woocommerce'); ?></span>
+                                        <span class="kp-legacy-checkout__review-val" data-kp-card-summary-line><?php
+                                        if ($kpCardBrandSlug !== '') {
+                                            printf(
+                                                '<img class="kp-legacy-checkout__card-brand-logo" src="%s" alt=""><span class="kp-legacy-checkout__card-summary-text">%s</span>',
+                                                esc_url(KREPLING_PLUGIN_URL . 'assets/images/cardType/' . $kpCardBrandSlug . '.svg'),
+                                                esc_html($kpCardMasked)
+                                            );
+                                        } else {
+                                            echo esc_html($kpCardSummary);
+                                        }
+                                        ?></span>
+                                    </span>
+                                    <span class="kp-legacy-checkout__review-edit"><?php esc_html_e('Change', 'krepling-pay-for-woocommerce'); ?></span>
+                                    <h4 class="kp-legacy-checkout__saved-cards-title screen-reader-text"><?php esc_html_e('Saved cards', 'krepling-pay-for-woocommerce'); ?></h4>
                                 </div>
 
                                 <div class="kp-legacy-checkout__saved-cards-list" data-kp-saved-cards-list>
                                     <?php foreach ($savedPaymentMethods as $index => $paymentMethod) : ?>
                                         <?php
-                                        $cardTypeSlug = sanitize_file_name(strtolower((string) ($paymentMethod['card_type'] ?? '')));
+                                        $cardTypeSlug = function_exists('krepling_subscriptions_card_brand_slug')
+                                            ? krepling_subscriptions_card_brand_slug($paymentMethod['card_type'] ?? '')
+                                            : sanitize_file_name(strtolower((string) ($paymentMethod['card_type'] ?? '')));
                                         $brandAssetRelative = 'assets/images/' . $cardTypeSlug . '.svg';
                                         $brandAssetPath = KREPLING_PLUGIN_DIR . $brandAssetRelative;
                                         $brandAssetUrl = '';
@@ -1441,9 +1834,41 @@ $renderCurrencyDropdown = static function ($instanceKey) use ($canChangeCurrency
                                                 data-kp-card-name="<?php echo esc_attr((string) ($paymentMethod['card_holder_name'] ?? '')); ?>"
                                                 data-kp-card-type="<?php echo esc_attr((string) ($paymentMethod['card_type'] ?? '')); ?>"
                                                 data-kp-card-expiry="<?php echo esc_attr((string) ($paymentMethod['expiry_date'] ?? '')); ?>"
+                                                data-kp-card-last4="<?php echo esc_attr((string) ($paymentMethod['last4'] ?? '')); ?>"
                                                 data-kp-supports-saved-method-charge="<?php echo !empty($paymentMethod['supports_saved_method_charge']) ? '1' : '0'; ?>"
                                                 aria-pressed="<?php echo !empty($paymentMethod['is_default']) ? 'true' : 'false'; ?>"
                                             >
+                                                <?php
+                                                /* Compact radio-row label (drawer-only; the full card visual
+                                                   below is hidden in the drawer via CSS). Additive markup —
+                                                   no data-kp-* attributes are touched. */
+                                                $kpRowBrandLabel = function_exists('krepling_subscriptions_format_card_brand_label')
+                                                    ? krepling_subscriptions_format_card_brand_label($paymentMethod['card_type'] ?? '')
+                                                    : ucwords(strtolower((string) ($paymentMethod['card_type'] ?? 'Card')));
+                                                if ($kpRowBrandLabel === '') {
+                                                    $kpRowBrandLabel = 'Card';
+                                                }
+                                                ?>
+                                                <span class="kp-legacy-checkout__card-row" aria-hidden="true">
+                                                    <span class="kp-legacy-checkout__card-row-radio"></span>
+                                                    <span class="kp-legacy-checkout__card-row-label"><?php
+                                                        // Use the self-contained badge (cardType/<slug>.svg) — it's visible
+                                                        // on the light row. The root assets/images/<brand>.svg is a
+                                                        // white-on-transparent logo for the dark card visual and would be
+                                                        // invisible here. Brand name as fallback for brands with no badge.
+                                                        if ($cardTypeSlug !== '') {
+                                                            printf(
+                                                                '<img class="kp-legacy-checkout__card-brand-logo" src="%s" alt="%s">',
+                                                                esc_url(KREPLING_PLUGIN_URL . 'assets/images/cardType/' . $cardTypeSlug . '.svg'),
+                                                                esc_attr($kpRowBrandLabel)
+                                                            );
+                                                        } else {
+                                                            echo esc_html($kpRowBrandLabel);
+                                                        }
+                                                        echo ' &bull;&bull;&bull;&bull; ' . esc_html((string) ($paymentMethod['last4'] ?? ''))
+                                                            . ' &middot; ' . esc_html((string) ($paymentMethod['expiry_date'] ?? ''));
+                                                    ?></span>
+                                                </span>
                                                 <span class="DCcard-img img-wrap">
                                                     <span
                                                         class="kp-legacy-checkout__saved-card-visual width-card item chkpayment"
@@ -1460,14 +1885,22 @@ $renderCurrencyDropdown = static function ($instanceKey) use ($canChangeCurrency
                                                         <span class="company_logo">
                                                             <strong class="kp-legacy-checkout__saved-card-holder"><?php echo esc_html((string) ($paymentMethod['card_holder_name'] ?? '')); ?></strong>
                                                             <span class="kp-legacy-checkout__saved-card-brand">
+                                                                <?php
+                                                                $kpVisualBrandLabel = function_exists('krepling_subscriptions_format_card_brand_label')
+                                                                    ? krepling_subscriptions_format_card_brand_label($paymentMethod['card_type'] ?? '')
+                                                                    : strtoupper((string) ($paymentMethod['card_type'] ?? 'Card'));
+                                                                if ($kpVisualBrandLabel === '') {
+                                                                    $kpVisualBrandLabel = 'Card';
+                                                                }
+                                                                ?>
                                                                 <?php if ($brandAssetUrl !== '') : ?>
                                                                     <img
                                                                         class="img-card2 kp-legacy-checkout__saved-card-brand-image"
                                                                         src="<?php echo esc_url($brandAssetUrl); ?>"
-                                                                        alt="<?php echo esc_attr(strtoupper((string) ($paymentMethod['card_type'] ?? 'CARD'))); ?>"
+                                                                        alt="<?php echo esc_attr($kpVisualBrandLabel); ?>"
                                                                     >
                                                                 <?php else : ?>
-                                                                    <?php echo esc_html(strtoupper((string) ($paymentMethod['card_type'] ?? 'CARD'))); ?>
+                                                                    <?php echo esc_html($kpVisualBrandLabel); ?>
                                                                 <?php endif; ?>
                                                             </span>
                                                         </span>
@@ -1515,6 +1948,7 @@ $renderCurrencyDropdown = static function ($instanceKey) use ($canChangeCurrency
                                                 <span class="card-top text-center">
                                                     <span class="kp-legacy-checkout__saved-card-add-icon circle plus" aria-hidden="true">+</span>
                                                 </span>
+                                                <span class="kp-legacy-checkout__card-add-text" aria-hidden="true"><?php esc_html_e('+ Add a card', 'krepling-pay-for-woocommerce'); ?></span>
                                             </button>
                                         </article>
                                     <?php endif; ?>
@@ -1524,7 +1958,7 @@ $renderCurrencyDropdown = static function ($instanceKey) use ($canChangeCurrency
                         <?php endif; ?>
 
                         <?php if ($canUseHostedFields) : ?>
-                            <div class="kp-legacy-checkout__payment-card" data-kp-new-card-panel<?php echo $showSavedPaymentMethods ? ' hidden' : ''; ?>>
+                            <div class="kp-legacy-checkout__payment-card" data-kp-new-card-panel data-kp-card-collapse-root data-kp-card-collapsed="false"<?php echo $showSavedPaymentMethods ? ' hidden' : ''; ?>>
                                 <?php if ($showSavedPaymentMethods) : ?>
                                     <div class="kp-legacy-checkout__saved-cards-head">
                                         <h4 class="kp-legacy-checkout__saved-cards-title"><?php esc_html_e('Use a new card', 'krepling-pay-for-woocommerce'); ?></h4>
@@ -1534,155 +1968,63 @@ $renderCurrencyDropdown = static function ($instanceKey) use ($canChangeCurrency
                                     </div>
                                 <?php endif; ?>
 
-                                <?php
-                                // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Safe HTML generated by internal template helper.
-                                echo krepling_get_guest_card_fields_markup([
-                                    'context' => 'legacy',
-                                    'title' => $showSavedPaymentMethods ? '' : __('New card', 'krepling-pay-for-woocommerce'),
-                                    'hosted_fields' => true,
-                                ]);
-                                ?>
+                                <div class="kp-legacy-checkout__card-fields" data-kp-card-fields>
+                                    <?php
+                                    // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Safe HTML generated by internal template helper.
+                                    echo krepling_get_guest_card_fields_markup([
+                                        'context' => 'legacy',
+                                        'title' => $showSavedPaymentMethods ? '' : __('New card', 'krepling-pay-for-woocommerce'),
+                                        'hosted_fields' => true,
+                                    ]);
+                                    ?>
+                                </div>
+
+                                <?php /* Drawer-only compact "Pay with … / Change" card (hidden by CSS until payments.js collapses a completed new card). Distinct data-kp-newcard-* hooks so it never clashes with the saved-card summary above. */ ?>
+                                <div class="kp-legacy-checkout__field kp-legacy-checkout__field--wide kp-legacy-checkout__newcard-summary" data-kp-newcard-summary>
+                                    <button type="button" class="kp-legacy-checkout__guest-address-card kp-legacy-checkout__newcard-summary-card" data-kp-newcard-change aria-label="<?php esc_attr_e('Change card details', 'krepling-pay-for-woocommerce'); ?>">
+                                        <span class="kp-legacy-checkout__review-ico" aria-hidden="true">&#128179;</span>
+                                        <span class="kp-legacy-checkout__review-body">
+                                            <span class="kp-legacy-checkout__review-lab"><?php esc_html_e('Pay with', 'krepling-pay-for-woocommerce'); ?></span>
+                                            <span class="kp-legacy-checkout__review-val" data-kp-newcard-summary-line></span>
+                                        </span>
+                                        <span class="kp-legacy-checkout__review-edit"><?php esc_html_e('Change', 'krepling-pay-for-woocommerce'); ?></span>
+                                    </button>
+                                </div>
+
+                                <?php if ($showSavedPaymentMethods) : ?>
+                                    <?php /* Drawer-only "Cancel" below the card fields (shown via CSS only inside .kp-drawer); the header "Back to saved cards" button is hidden in the drawer. Both carry data-kp-use-saved-card and are bound in payments.js. */ ?>
+                                    <button type="button" class="kp-legacy-checkout__button kp-legacy-checkout__button--secondary kp-legacy-checkout__newcard-cancel" data-kp-use-saved-card>
+                                        <?php esc_html_e('Cancel', 'krepling-pay-for-woocommerce'); ?>
+                                    </button>
+                                <?php endif; ?>
                             </div>
 
-                            <?php if (!$isAuthenticated && $showAddressSection) : ?>
-                                <div class="kp-legacy-checkout__guest-payment-addresses">
-                                    <label class="kp-legacy-checkout__checkbox kp-legacy-checkout__checkbox--legacy">
-                                        <input
-                                            type="checkbox"
-                                            value="1"
-                                            <?php checked($sameBillingShipping); ?>
-                                            data-kp-same-billing
-                                        >
-                                        <span><?php esc_html_e('Billing address same as shipping', 'krepling-pay-for-woocommerce'); ?></span>
-                                    </label>
-
-                                    <form id="billingAddressForm" class="kp-legacy-checkout__guest-billing-form" data-kp-manual-billing-panel<?php echo $sameBillingShipping ? ' hidden' : ''; ?>>
-                                        <label for="billingAddress"><?php esc_html_e('Address Line 1', 'krepling-pay-for-woocommerce'); ?></label>
-                                        <input
-                                            id="billingAddress"
-                                            type="text"
-                                            class="kp-legacy-checkout__input filladdress-input"
-                                            autocomplete="billing address-line1"
-                                            maxlength="120"
-                                            placeholder="<?php esc_attr_e('Street Address', 'krepling-pay-for-woocommerce'); ?>"
-                                            value="<?php echo esc_attr((string) ($manualBilling['line1'] ?? '')); ?>"
-                                            data-kp-billing-line1
-                                        >
-
-                                        <div class="add_additional_billingAddress kp-legacy-checkout__guest-action-row" data-kp-billing-line2-toggle-row<?php echo empty($manualBilling['line2']) ? '' : ' hidden'; ?>>
-                                            <button type="button" class="common_btn kp-legacy-checkout__guest-action" id="additional_billingAddress" data-kp-billing-line2-toggle>
-                                                <?php esc_html_e('+ Add an additional billing address', 'krepling-pay-for-woocommerce'); ?>
-                                            </button>
-                                        </div>
-
-                                        <div class="optional_billing_address kp-legacy-checkout__field kp-legacy-checkout__field--wide" data-kp-billing-line2-field<?php echo empty($manualBilling['line2']) ? ' hidden' : ''; ?>>
-                                            <label for="billingAddress1"><?php esc_html_e('Address Line 2 (Optional)', 'krepling-pay-for-woocommerce'); ?></label>
-                                            <input
-                                                id="billingAddress1"
-                                                type="text"
-                                                class="kp-legacy-checkout__input filladdress-input"
-                                                autocomplete="billing address-line2"
-                                                maxlength="120"
-                                                placeholder="<?php esc_attr_e('Street Address (Optional)', 'krepling-pay-for-woocommerce'); ?>"
-                                                value="<?php echo esc_attr((string) ($manualBilling['line2'] ?? '')); ?>"
-                                                data-kp-billing-line2
-                                            >
-                                        </div>
-
-                                        <div class="kp-legacy-checkout__guest-address-row kp-legacy-checkout__guest-address-row--compact">
-                                            <div class="kp-legacy-checkout__field">
-                                                <label for="billing-countryManually"><?php esc_html_e('Country', 'krepling-pay-for-woocommerce'); ?></label>
-                                                <div class="state-select country1" id="billingCountry">
-                                                    <select
-                                                        id="countryManually"
-                                                        class="kp-legacy-checkout__input"
-                                                        autocomplete="billing country"
-                                                        data-kp-billing-country
-                                                    >
-                                                        <option value=""><?php esc_html_e('Select a country', 'krepling-pay-for-woocommerce'); ?></option>
-                                                        <?php foreach ($countryOptions as $countryOption) : ?>
-                                                            <?php
-                                                            $countryCode = strtoupper((string) ($countryOption['code'] ?? ''));
-                                                            $countryLabel = (string) ($countryOption['label'] ?? '');
-                                                            ?>
-                                                            <option value="<?php echo esc_attr($countryCode); ?>"<?php selected(strtoupper((string) ($manualBilling['country'] ?? '')), $countryCode); ?>>
-                                                                <?php echo esc_html($countryLabel); ?>
-                                                            </option>
-                                                        <?php endforeach; ?>
-                                                    </select>
-                                                </div>
-                                            </div>
-
-                                            <div class="kp-legacy-checkout__field">
-                                                <label for="billingZip"><?php esc_html_e('Zip Code', 'krepling-pay-for-woocommerce'); ?></label>
-                                                <input
-                                                    id="billingZip"
-                                                    type="text"
-                                                    class="kp-legacy-checkout__input"
-                                                    autocomplete="billing postal-code"
-                                                    maxlength="20"
-                                                    placeholder="<?php esc_attr_e('e.g. 12345', 'krepling-pay-for-woocommerce'); ?>"
-                                                    value="<?php echo esc_attr((string) ($manualBilling['zip'] ?? '')); ?>"
-                                                    data-kp-billing-zip
-                                                >
-                                            </div>
-                                        </div>
-
-                                        <div class="kp-legacy-checkout__guest-address-row kp-legacy-checkout__guest-address-row--compact">
-                                            <div class="kp-legacy-checkout__field">
-                                                <label for="billingState"><?php esc_html_e('State', 'krepling-pay-for-woocommerce'); ?></label>
-                                                <input
-                                                    id="billingState"
-                                                    type="text"
-                                                    class="kp-legacy-checkout__input"
-                                                    autocomplete="billing address-level1"
-                                                    placeholder="<?php esc_attr_e('State', 'krepling-pay-for-woocommerce'); ?>"
-                                                    value="<?php echo esc_attr((string) ($manualBilling['state'] ?? '')); ?>"
-                                                    data-kp-billing-state
-                                                >
-                                            </div>
-
-                                            <div class="kp-legacy-checkout__field">
-                                                <label for="billingCity"><?php esc_html_e('City', 'krepling-pay-for-woocommerce'); ?></label>
-                                                <input
-                                                    id="billingCity"
-                                                    type="text"
-                                                    class="kp-legacy-checkout__input filladdress-input"
-                                                    autocomplete="billing address-level2"
-                                                    maxlength="120"
-                                                    placeholder="<?php esc_attr_e('City', 'krepling-pay-for-woocommerce'); ?>"
-                                                    value="<?php echo esc_attr((string) ($manualBilling['city'] ?? '')); ?>"
-                                                    data-kp-billing-city
-                                                >
-                                            </div>
-                                        </div>
-                                    </form>
-                                </div>
-                            <?php endif; ?>
+                            <?php /* Billing address UI intentionally omitted: TSYS treats billing and shipping as one address, so billing always = shipping. addresses.js defaults isSameBilling to true when no [data-kp-same-billing] checkbox is present, and the order/tokenize payloads use the shipping address for billing. */ ?>
                         <?php elseif ($showSavedPaymentMethods) : ?>
                             <p class="kp-legacy-checkout__muted"><?php esc_html_e('New-card entry is temporarily unavailable because hosted fields are not configured. Saved-card checkout is still available.', 'krepling-pay-for-woocommerce'); ?></p>
                         <?php endif; ?>
 
-                        <?php if (!$isAuthenticated && $canUseHostedFields) : ?>
-                            <div class="kp-legacy-checkout__guest-save-payment">
-                                <div class="kp-legacy-checkout__guest-save-payment-copy">
-                                    <strong><?php esc_html_e('Save Payment Details', 'krepling-pay-for-woocommerce'); ?></strong>
-                                    <span><?php esc_html_e('one-click checkout experience', 'krepling-pay-for-woocommerce'); ?></span>
-                                </div>
-                                <label class="kp-legacy-checkout__wallet-toggle kp-legacy-checkout__wallet-toggle--guest">
-                                    <input
-                                        type="checkbox"
-                                        value="1"
-                                        aria-label="<?php esc_attr_e('Save payment details', 'krepling-pay-for-woocommerce'); ?>"
-                                        <?php checked($guestSavePaymentEnabled); ?>
-                                        data-kp-save-payment-toggle
-                                    >
-                                </label>
-                            </div>
-                        <?php endif; ?>
+                        <?php /* "Save Payment Details" toggle intentionally omitted: only a payment-token reference is stored (no card data), so the card is always saved. savePaymentEnabled() returns true when no [data-kp-save-payment-toggle] is present. */ ?>
 
                         <p class="kp-legacy-checkout__error" data-kp-payment-error hidden></p>
                         <p class="kp-legacy-checkout__status" data-kp-payment-status hidden></p>
+
+                        <?php if (!empty($kpSuggestedProducts)) : ?>
+                            <div class="kp-legacy-checkout__suggestions" data-kp-suggestions>
+                                <p class="kp-legacy-checkout__suggestions-title"><?php esc_html_e('You might also like', 'krepling-pay-for-woocommerce'); ?></p>
+                                <div class="kp-legacy-checkout__suggestions-grid">
+                                    <?php foreach ($kpSuggestedProducts as $kpSuggestProduct) :
+                                        $kpSuggestUrl = add_query_arg(['add-to-cart' => $kpSuggestProduct->get_id()], wc_get_cart_url());
+                                    ?>
+                                        <a class="kp-legacy-checkout__suggestion-card" href="<?php echo esc_url($kpSuggestUrl); ?>">
+                                            <span class="kp-legacy-checkout__suggestion-thumb"><?php echo wp_kses_post($kpSuggestProduct->get_image('thumbnail')); ?></span>
+                                            <span class="kp-legacy-checkout__suggestion-name"><?php echo esc_html($kpSuggestProduct->get_name()); ?></span>
+                                            <span class="kp-legacy-checkout__suggestion-price"><?php echo wp_kses_post($kpSuggestProduct->get_price_html()); ?></span>
+                                        </a>
+                                    <?php endforeach; ?>
+                                </div>
+                            </div>
+                        <?php endif; ?>
 
                         <div class="kp-legacy-checkout__actions">
                             <?php if ($usesStandardCheckout) : ?>
@@ -1690,6 +2032,12 @@ $renderCurrencyDropdown = static function ($instanceKey) use ($canChangeCurrency
                                     <?php esc_html_e('Review the Krepling payment details above, then use WooCommerce\'s Place order button to start or update the subscription.', 'krepling-pay-for-woocommerce'); ?>
                                 </p>
                             <?php else : ?>
+                                <?php foreach ($kpCustomNudges as $kpNudgeText) : ?>
+                                    <p class="kp-legacy-checkout__nudge-line"><span aria-hidden="true">&#10022;</span> <?php echo esc_html($kpNudgeText); ?></p>
+                                <?php endforeach; ?>
+                                <?php if ($kpUrgencyStockLine !== '') : ?>
+                                    <p class="kp-legacy-checkout__urgency-line"><span class="kp-legacy-checkout__urgency-dot" aria-hidden="true"></span> <?php echo esc_html($kpUrgencyStockLine); ?></p>
+                                <?php endif; ?>
                                 <button
                                     id="btnFirstStep"
                                     type="button"
@@ -1698,11 +2046,39 @@ $renderCurrencyDropdown = static function ($instanceKey) use ($canChangeCurrency
                                 data-kp-payment-order-id="<?php echo esc_attr((string) ($checkout['pay_order_id'] ?? 0)); ?>"
                             >
                                 <?php
-                                echo !empty($checkout['is_pay_page'])
-                                    ? esc_html__('Pay now', 'krepling-pay-for-woocommerce')
-                                    : esc_html__('Pay securely', 'krepling-pay-for-woocommerce');
+                                if (!empty($checkout['is_pay_page'])) {
+                                    echo esc_html__('Pay now', 'krepling-pay-for-woocommerce');
+                                } else {
+                                    $payAmountLabel = (string) ($orderSummary['currency_symbol'] ?? '$')
+                                        . (string) ($orderSummary['total'] ?? '0.00');
+                                    echo '&#128274; ' . esc_html(sprintf(
+                                        /* translators: %s: order total with currency symbol. */
+                                        __('Pay %s', 'krepling-pay-for-woocommerce'),
+                                        $payAmountLabel
+                                    ));
+                                }
                                 ?>
                             </button>
+                            <p class="kp-legacy-checkout__secured-foot" data-kp-secured-foot>
+                                <span class="kp-legacy-checkout__secured-foot-lock" aria-hidden="true">&#128274;</span>
+                                <?php
+                                echo wp_kses(
+                                    sprintf(
+                                        /* translators: %s: Krepling Pay brand name. */
+                                        __('Payments secured by %s', 'krepling-pay-for-woocommerce'),
+                                        '<strong>' . esc_html(__('Krepling Pay', 'krepling-pay-for-woocommerce')) . '</strong>'
+                                    ),
+                                    ['strong' => []]
+                                );
+                                ?>
+                            </p>
+                            <?php if ($kpNudgeTrust) : ?>
+                                <div class="kp-legacy-checkout__trust-badges" data-kp-trust-badges>
+                                    <span><span aria-hidden="true">&#128737;</span> <?php esc_html_e('Buyer protection', 'krepling-pay-for-woocommerce'); ?></span>
+                                    <span><span aria-hidden="true">&#128274;</span> <?php esc_html_e('SSL secure', 'krepling-pay-for-woocommerce'); ?></span>
+                                    <span><span aria-hidden="true">&#128260;</span> <?php esc_html_e('Easy returns', 'krepling-pay-for-woocommerce'); ?></span>
+                                </div>
+                            <?php endif; ?>
                             <?php endif; ?>
                         </div>
 

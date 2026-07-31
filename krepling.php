@@ -3,7 +3,7 @@
  * Plugin Name: Krepling Pay for WooCommerce
  * Plugin URI: https://krepling.com/
  * Description: Enable fast and secure transactions with Krepling's customer friendly checkout. Store payment information safely for card-not-present transactions.
- * Version: 1.1.0
+ * Version: 1.2.0
  * Author: Krepling
  * License: GPLv2 or later
  * License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -21,7 +21,7 @@
 defined('ABSPATH') || exit;
 
 if (!defined('KREPLING_PLUGIN_VERSION')) {
-    define('KREPLING_PLUGIN_VERSION', '1.0.0');
+    define('KREPLING_PLUGIN_VERSION', '1.2.0');
 }
 
 if (!defined('KREPLING_PLUGIN_FILE')) {
@@ -69,6 +69,14 @@ if (!function_exists('krepling_load_runtime_dependencies')) {
         require_once KREPLING_PLUGIN_DIR . 'inc/block-checkout/bootstrap.php';
         require_once KREPLING_PLUGIN_DIR . 'inc/class-krepling-gateway-bootstrap.php';
         require_once KREPLING_PLUGIN_DIR . 'inc/legacy-checkout/bootstrap.php';
+        require_once KREPLING_PLUGIN_DIR . 'inc/drawer-checkout/bootstrap.php';
+        require_once KREPLING_PLUGIN_DIR . 'inc/fullpage-checkout/bootstrap.php';
+        require_once KREPLING_PLUGIN_DIR . 'inc/order-received/bootstrap.php';
+        require_once KREPLING_PLUGIN_DIR . 'inc/aria.php';
+        require_once KREPLING_PLUGIN_DIR . 'inc/aria-enqueue.php';
+        if (defined('KREPLING_DEMO_MODE') && filter_var(KREPLING_DEMO_MODE, FILTER_VALIDATE_BOOLEAN) === true) {
+            require_once KREPLING_PLUGIN_DIR . 'inc/demo-bridge.php';
+        }
 
         Krepling_Gateway_Bootstrap::register_hooks();
     }
@@ -149,6 +157,51 @@ function krepling_is_only_payment_method_enabled()
 
     return isset($settings['only_checkout_payment_method']) &&
         'yes' === $settings['only_checkout_payment_method'];
+}
+
+/**
+ * Resolve the configured checkout display mode.
+ *
+ * Returns 'drawer' (default), 'full_page', or 'hosted'. Shared by the
+ * server-side render decision and the frontend config so both agree.
+ *
+ * 'hosted' renders nothing in place — inc/legacy-checkout/hosted-checkout.php
+ * redirects the shopper to KREPLING_HOSTED_CHECKOUT_DOMAIN instead, which
+ * renders the same full-page checkout under a Krepling-owned domain.
+ */
+function krepling_get_checkout_display_mode()
+{
+    $settings = get_option('woocommerce_krepling_settings', []);
+    $mode = isset($settings['checkout_display_mode'])
+        ? sanitize_text_field((string) $settings['checkout_display_mode'])
+        : 'legacy';
+
+    return in_array($mode, ['legacy', 'drawer', 'full_page', 'hosted'], true) ? $mode : 'legacy';
+}
+
+/**
+ * Whether the Krepling-branded order confirmation (order-received) page is on.
+ *
+ * Opt-in (defaults off) so existing stores keep the standard WooCommerce
+ * order-received page until the merchant explicitly enables it.
+ */
+function krepling_is_custom_order_received_enabled()
+{
+    $settings = get_option('woocommerce_krepling_settings', []);
+
+    return isset($settings['order_received_page']) &&
+        'yes' === $settings['order_received_page'];
+}
+
+/**
+ * Destination for the order confirmation page's "Track your order" link.
+ *
+ * Placeholder for now (a real shopper-portal/order-tracking URL comes later).
+ * Filterable so it can be overridden without a code change.
+ */
+function krepling_get_order_tracking_url()
+{
+    return (string) apply_filters('krepling_order_tracking_url', 'https://www.krepling.com/');
 }
 
 function krepling_is_express_checkout_enabled()
@@ -748,6 +801,72 @@ function krepling_get_hosted_fields_sdk_url()
     return esc_url_raw((string) $sdkUrl);
 }
 
+function krepling_get_ga_measurement_id()
+{
+    // The default lives in inc/runtime-config.php (KREPLING_GA_MEASUREMENT_ID),
+    // overridable per environment by an env var, a constant (e.g. in wp-config.php),
+    // or the 'krepling_ga_measurement_id' filter — no code change required.
+    $measurementId = defined('KREPLING_GA_MEASUREMENT_ID') ? KREPLING_GA_MEASUREMENT_ID : '';
+
+    return sanitize_text_field((string) apply_filters('krepling_ga_measurement_id', $measurementId));
+}
+
+function krepling_get_ga_consent_default()
+{
+    // Default consent stance for analytics. Override via the
+    // KREPLING_GA_CONSENT_DEFAULT env var/constant (see inc/runtime-config.php)
+    // or the 'krepling_ga_consent_default' filter.
+    $consentDefault = defined('KREPLING_GA_CONSENT_DEFAULT') ? KREPLING_GA_CONSENT_DEFAULT : 'granted';
+    $consentDefault = strtolower(trim((string) apply_filters('krepling_ga_consent_default', $consentDefault)));
+
+    return $consentDefault === 'denied' ? 'denied' : 'granted';
+}
+
+/**
+ * Resolve the visitor's consent region server-side using WooCommerce's built-in
+ * (MaxMind-based) geolocation — free, no client request, no rate limit.
+ *
+ * Returns: 'opt_in' (EU/EEA/UK), 'opt_out' (US), 'none' (elsewhere), or ''
+ * (unknown — the banner then fails safe to opt-in).
+ */
+function krepling_resolve_consent_region()
+{
+    $optInCountries = [
+        'AT', 'BE', 'BG', 'HR', 'CY', 'CZ', 'DK', 'EE', 'FI', 'FR', 'DE', 'GR',
+        'HU', 'IE', 'IT', 'LV', 'LT', 'LU', 'MT', 'NL', 'PL', 'PT', 'RO', 'SK',
+        'SI', 'ES', 'SE', // EU 27
+        'IS', 'LI', 'NO', // EEA
+        'GB',             // UK GDPR
+    ];
+
+    $country = '';
+
+    if (class_exists('WC_Geolocation')) {
+        $geo = WC_Geolocation::geolocate_ip('', true, true);
+
+        if (is_array($geo) && !empty($geo['country'])) {
+            $country = strtoupper((string) $geo['country']);
+        }
+    }
+
+    // Cloudflare-fronted stores expose the country header for free as a fallback.
+    if ($country === '' && !empty($_SERVER['HTTP_CF_IPCOUNTRY'])) {
+        $country = strtoupper(sanitize_text_field(wp_unslash($_SERVER['HTTP_CF_IPCOUNTRY'])));
+    }
+
+    if ($country === '' || $country === 'XX') {
+        $region = '';
+    } elseif (in_array($country, $optInCountries, true)) {
+        $region = 'opt_in';
+    } elseif ($country === 'US') {
+        $region = 'opt_out';
+    } else {
+        $region = 'none';
+    }
+
+    return (string) apply_filters('krepling_consent_region', $region, $country);
+}
+
 function krepling_get_frontend_script_data()
 {
     $config_data = get_option('woocommerce_krepling_settings', []);
@@ -756,6 +875,8 @@ function krepling_get_frontend_script_data()
         : '';
     $servicesBase = esc_url_raw(krepling_services_get_base());
     $hostedFieldsIframeOrigin = krepling_get_hosted_fields_iframe_origin();
+    $analyticsBannerEnabled = !empty($config_data['analytics_consent_banner'])
+        && $config_data['analytics_consent_banner'] === 'yes';
 
     return [
         'base_url'                      => esc_url_raw(plugin_dir_url(__FILE__)),
@@ -769,6 +890,21 @@ function krepling_get_frontend_script_data()
         'debug_enabled'                 => function_exists('krepling_debug_enabled') ? krepling_debug_enabled() : false,
         'csrf_nonce'                    => wp_create_nonce('krepling_action_nonce'),
         'krepling_nonce'                => wp_create_nonce('krepling_action_nonce'),
+        'merchant_id'                   => $merchantId,
+        'display_mode'                  => krepling_get_checkout_display_mode(),
+        'analytics'                     => [
+            'measurement_id'  => krepling_get_ga_measurement_id(),
+            // Consent framework stays active so opt-outs can be honored later.
+            'consent_mode'    => true,
+            // 'granted' = send by default (revocable); 'denied' = hold until granted.
+            'consent_default' => krepling_get_ga_consent_default(),
+            // Built-in, geo-aware consent banner (off by default; merchant opt-in).
+            'banner'          => $analyticsBannerEnabled,
+            // Region resolved server-side (WooCommerce geolocation) so the banner
+            // needs no client-side geo request. Only computed when the banner is on.
+            'consent_region'  => $analyticsBannerEnabled ? krepling_resolve_consent_region() : '',
+            'debug'           => function_exists('krepling_debug_enabled') && krepling_debug_enabled(),
+        ],
         'hosted_fields'                 => [
             'enabled'                => krepling_is_gateway_frontend_available(),
             'sdk_url'                => krepling_get_hosted_fields_sdk_url(),

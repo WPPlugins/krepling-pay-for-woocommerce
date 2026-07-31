@@ -224,6 +224,16 @@
         if (parseInt(response.status, 10) === 1) {
           showStatus(response.message || 'Signed in successfully. Reloading…');
 
+          // Inside the drawer, re-render in place (showing the logged-in state)
+          // instead of reloading the page, which would close the drawer.
+          if (
+            window.kreplingDrawer &&
+            typeof window.kreplingDrawer.rerenderIfOpen === 'function' &&
+            window.kreplingDrawer.rerenderIfOpen()
+          ) {
+            return;
+          }
+
           window.setTimeout(function () {
             window.location.reload();
           }, 700);

@@ -46,8 +46,18 @@ if (!defined('KREPLING_IP_ADDRESS_API')) {
     define('KREPLING_IP_ADDRESS_API', krepling_config_env_string('KREPLING_IP_ADDRESS_API', 'https://ipinfo.io/json'));
 }
 
+if (!defined('KREPLING_GA_MEASUREMENT_ID')) {
+    define('KREPLING_GA_MEASUREMENT_ID', krepling_config_env_string('KREPLING_GA_MEASUREMENT_ID', 'G-TSHZKNMZK0'));
+}
+
+// Default analytics consent stance: 'granted' (send by default, revocable via
+// window.kreplingRevokeAnalyticsConsent()) or 'denied' (hold until granted).
+if (!defined('KREPLING_GA_CONSENT_DEFAULT')) {
+    define('KREPLING_GA_CONSENT_DEFAULT', krepling_config_env_string('KREPLING_GA_CONSENT_DEFAULT', 'granted'));
+}
+
 if (!defined('KREPLING_SERVICES_BASE')) {
-    define('KREPLING_SERVICES_BASE', krepling_config_env_string('KREPLING_SERVICES_BASE', 'https://services.staging.krepling.xiyx.ai'));
+    define('KREPLING_SERVICES_BASE', krepling_config_env_string('KREPLING_SERVICES_BASE', 'https://services.staging.krepling.com'));
 }
 
 // TODO: Move these Exchange Rate API configurations to Krepling BackendAPI

@@ -712,6 +712,17 @@ if (!function_exists('krepling_new_legacy_checkout_view_model')) {
             $discount = isset($cartAmounts['discount']) ? number_format((float) $cartAmounts['discount'], 2, '.', '') : number_format((float) $cart->get_cart_discount_total(), 2, '.', '');
             $tax = isset($cartAmounts['tax']) ? number_format((float) $cartAmounts['tax'], 2, '.', '') : number_format((float) $cart->total_tax, 2, '.', '');
 
+            // Match the WooCommerce cart breakdown exactly: an ex-tax subtotal
+            // plus an explicit tax line (rather than folding tax into the
+            // subtotal). The cart getters are consistent regardless of the
+            // "display prices including tax" setting, so subtotal + tax = total.
+            if (is_callable([$cart, 'get_subtotal'])) {
+                $subtotal = number_format((float) $cart->get_subtotal(), 2, '.', '');
+            }
+            if (is_callable([$cart, 'get_total_tax'])) {
+                $tax = number_format((float) $cart->get_total_tax(), 2, '.', '');
+            }
+
             foreach (array_values((array) $cart->get_cart()) as $index => $cartItem) {
                 $product = isset($cartItem['data']) && class_exists('WC_Product') && $cartItem['data'] instanceof WC_Product
                     ? $cartItem['data']
@@ -970,6 +981,13 @@ if (!function_exists('krepling_new_legacy_checkout_view_model')) {
                 'title' => function_exists('krepling_get_gateway_button_title')
                     ? krepling_get_gateway_button_title()
                     : __('Krepling Pay', 'krepling-pay-for-woocommerce'),
+                // Storefront merchant name shown in the checkout header. Uses the
+                // installed site's name (not the gateway title or a placeholder).
+                'merchant_name' => function_exists('krepling_get_apple_pay_display_name')
+                    ? krepling_get_apple_pay_display_name()
+                    : (wp_strip_all_tags(get_bloginfo('name')) ?: __('Krepling Pay', 'krepling-pay-for-woocommerce')),
+                // True when the merchant uploaded a custom logo (vs. the bundled Krepling mark).
+                'has_custom_logo' => !empty($logoFile),
             ],
             'order_summary' => [
                 'total' => $total,
@@ -996,10 +1014,10 @@ if (!function_exists('krepling_new_legacy_checkout_view_model')) {
                 'default_address_id' => krepling_new_legacy_checkout_default_address_id($savedAddresses),
             ],
             'theme' => [
-                'button_color' => krepling_new_legacy_checkout_theme_value($settings, 'plugin-btn-color', '#9117f2'),
+                'button_color' => krepling_new_legacy_checkout_theme_value($settings, 'plugin-btn-color', '#8e00e9'),
                 'background_color' => krepling_new_legacy_checkout_theme_value($settings, 'plugin-bg-color', '#ffffff'),
                 'text_color' => krepling_new_legacy_checkout_theme_value($settings, 'plugin-text-color', '#161616'),
-                'input_color' => krepling_new_legacy_checkout_theme_value($settings, 'plugin-input-color', '#f5f5f5'),
+                'input_color' => krepling_new_legacy_checkout_theme_value($settings, 'plugin-input-color', '#ffffff'),
             ],
             'flags' => [
                 'hosted_fields_enabled' => function_exists('krepling_is_gateway_frontend_available')

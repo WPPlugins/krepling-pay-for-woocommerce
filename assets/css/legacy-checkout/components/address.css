@@ -9,6 +9,13 @@
   gap: var(--kp-space-4);
 }
 
+/* Guest "Deliver to" summary card is revealed only when JS collapses a filled
+   address, which is a drawer-only behaviour (see drawer.css). Hidden by default
+   everywhere so the full-page guest checkout never shows an empty card. */
+.kp-legacy-checkout__guest-address-summary {
+  display: none;
+}
+
 .kp-legacy-checkout__address-manage {
   display: grid;
   gap: var(--kp-space-4);

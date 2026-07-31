@@ -2,6 +2,9 @@
 defined('ABSPATH') || exit;
 
 require_once __DIR__ . '/feature-flags.php';
+require_once __DIR__ . '/rules-engine.php';
+require_once __DIR__ . '/hosted-checkout.php';
+require_once __DIR__ . '/ai-suggestions.php';
 require_once __DIR__ . '/application/payment.php';
 require_once __DIR__ . '/view-models/checkout-view-model.php';
 require_once __DIR__ . '/render/payment-markup.php';
@@ -84,7 +87,13 @@ if (!function_exists('krepling_new_legacy_checkout_shared_js_relative_path')) {
 if (!function_exists('krepling_new_legacy_checkout_enqueue_assets')) {
     function krepling_new_legacy_checkout_enqueue_assets()
     {
-        if (!krepling_new_legacy_checkout_should_boot()) {
+        // Load on the checkout page (where the panel renders inline) and also on
+        // drawer-eligible pages, where the panel is AJAX-rendered into the
+        // footer drawer and auto-booted by the checkout JS MutationObserver.
+        $drawerNeedsAssets = function_exists('krepling_drawer_checkout_should_boot')
+            && krepling_drawer_checkout_should_boot();
+
+        if (!krepling_new_legacy_checkout_should_boot() && !$drawerNeedsAssets) {
             return;
         }
 
@@ -139,6 +148,10 @@ if (!function_exists('krepling_new_legacy_checkout_enqueue_assets')) {
                 'path' => 'assets/css/legacy-checkout/index.css',
                 'deps' => ['krepling-new-legacy-checkout-address'],
             ],
+            'krepling-new-legacy-checkout-subscription' => [
+                'path' => 'assets/css/legacy-checkout/components/subscription.css',
+                'deps' => ['krepling-new-legacy-checkout-index'],
+            ],
         ];
 
         foreach ($styles as $handle => $style) {
@@ -155,9 +168,21 @@ if (!function_exists('krepling_new_legacy_checkout_enqueue_assets')) {
                 'path' => 'assets/js/legacy-checkout/api.js',
                 'deps' => ['jquery'],
             ],
+            'krepling-new-legacy-checkout-analytics' => [
+                'path' => 'assets/js/legacy-checkout/analytics.js',
+                'deps' => ['krepling-new-legacy-checkout-api'],
+            ],
+            'krepling-new-legacy-checkout-consent-banner' => [
+                'path' => 'assets/js/legacy-checkout/consent-banner.js',
+                'deps' => ['krepling-new-legacy-checkout-analytics'],
+            ],
             'krepling-new-legacy-checkout-state' => [
                 'path' => 'assets/js/legacy-checkout/state.js',
-                'deps' => ['krepling-new-legacy-checkout-api'],
+                'deps' => ['krepling-new-legacy-checkout-consent-banner'],
+            ],
+            'krepling-new-legacy-checkout-name-utils' => [
+                'path' => 'assets/js/legacy-checkout/name-utils.js',
+                'deps' => ['krepling-new-legacy-checkout-state'],
             ],
             'krepling-new-legacy-checkout-summary' => [
                 'path' => 'assets/js/legacy-checkout/summary.js',
@@ -192,7 +217,12 @@ if (!function_exists('krepling_new_legacy_checkout_enqueue_assets')) {
                     'krepling-new-legacy-checkout-ui',
                     'krepling-new-legacy-checkout-inputmask',
                     'krepling-new-legacy-checkout-intltelinput',
+                    'krepling-new-legacy-checkout-name-utils',
                 ],
+            ],
+            'krepling-new-legacy-checkout-auth-mode' => [
+                'path' => 'assets/js/legacy-checkout/auth-mode.js',
+                'deps' => ['krepling-new-legacy-checkout-smart-identifier'],
             ],
             'krepling-new-legacy-checkout-identity' => [
                 'path' => 'assets/js/legacy-checkout/identity.js',
@@ -204,7 +234,10 @@ if (!function_exists('krepling_new_legacy_checkout_enqueue_assets')) {
             ],
             'krepling-new-legacy-checkout-contact' => [
                 'path' => 'assets/js/legacy-checkout/contact.js',
-                'deps' => ['krepling-new-legacy-checkout-login'],
+                'deps' => [
+                    'krepling-new-legacy-checkout-login',
+                    'krepling-new-legacy-checkout-name-utils',
+                ],
             ],
             'krepling-new-legacy-checkout-signup' => [
                 'path' => 'assets/js/legacy-checkout/signup.js',
@@ -236,7 +269,14 @@ if (!function_exists('krepling_new_legacy_checkout_enqueue_assets')) {
             ],
             'krepling-new-legacy-checkout-index' => [
                 'path' => 'assets/js/legacy-checkout/index.js',
-                'deps' => ['krepling-new-legacy-checkout-payments'],
+                'deps' => [
+                    'krepling-new-legacy-checkout-payments',
+                    'krepling-new-legacy-checkout-auth-mode',
+                ],
+            ],
+            'krepling-new-legacy-checkout-subscription' => [
+                'path' => 'assets/js/legacy-checkout/krepling-subscription.js',
+                'deps' => ['krepling-new-legacy-checkout-index'],
             ],
         ];
 

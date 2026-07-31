@@ -2135,6 +2135,30 @@ if (!function_exists('krepling_wc_block_payment')) {
             }
         }
 
+        // tag one-time-payment charges with the passwordless
+        // auth funnel outcome so the gateway can emit AuthFlowStarted /
+        // ContinuedAsGuest. Additive, non-PII boolean flags only; scoped to the
+        // one-time-payment endpoint.
+        if ($paymentEndpointPath === '/checkout/one-time-payment' && is_array($paymentRequest)) {
+            $passwordlessAuthStarted = function_exists('krepling_wc_session_get')
+                ? (bool) krepling_wc_session_get('krepling_passwordless_auth_started', false)
+                : false;
+            $passwordlessAuthContext = function_exists('krepling_subscriptions_get_auth_context')
+                ? krepling_subscriptions_get_auth_context()
+                : null;
+            $paymentRequest['passwordless_auth_started'] = $passwordlessAuthStarted;
+            $paymentRequest['passwordless_authenticated'] = is_array($passwordlessAuthContext);
+
+            // Debug: log the actual flag values. Key names avoid "password" so the
+            // sensitive-data masker doesn't redact them (the real payload field
+            // names contain "password" -> masked as ***redacted*** in payload logs).
+            krepling_wc_block_debug_log('wcBlockPayment passwordless_flags', [
+                'order_id' => $order->get_id(),
+                'pwl_auth_started' => $paymentRequest['passwordless_auth_started'] ? 'true' : 'false',
+                'pwl_authenticated' => $paymentRequest['passwordless_authenticated'] ? 'true' : 'false',
+            ]);
+        }
+
         krepling_wc_block_debug_log('wcBlockPayment payment_payload', [
             'order_id' => $order->get_id(),
             'mode' => $paymentMode,

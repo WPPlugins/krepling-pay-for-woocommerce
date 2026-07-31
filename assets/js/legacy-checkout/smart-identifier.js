@@ -26,6 +26,20 @@
         namespace.api.appendAuthDebug(eventType, context || {});
       }
     }
+
+    // Analytics emission. Never pass PII (identifier/email/phone/masked
+    // destination) — only the allow-listed fields the tracker accepts.
+    function trackAnalytics(eventName, params) {
+      if (namespace.analytics && typeof namespace.analytics.track === 'function') {
+        namespace.analytics.track(eventName, params || {});
+      }
+    }
+
+    var analyticsState = {
+      inputFocused: false,
+      lastIdentifierEntered: '',
+      otpEntered: false
+    };
     var lastAutoSubmittedIdentifier = '';
     var otpFailureCount = 0;
     var recoveryOption = 'contact_support';
@@ -86,8 +100,15 @@
       verifiedPanel: document.getElementById('otpVerifiedPanel'),
       verifiedTitle: document.querySelector('#otpVerifiedPanel .kp-legacy-checkout__verified-title'),
       verifiedCopy: document.querySelector('#otpVerifiedPanel .kp-legacy-checkout__verified-copy'),
-      savePaymentToggle: shellRoot ? shellRoot.querySelector('[data-kp-save-payment-toggle]') : null
+      savePaymentToggle: shellRoot ? shellRoot.querySelector('[data-kp-save-payment-toggle]') : null,
+      modeToggle: document.getElementById('smartIdentifierModeToggle'),
+      modeLabel: document.getElementById('smartIdentifierLabel')
     };
+
+    // When set ('email' | 'phone'), the shopper has explicitly chosen the field
+    // type via the toggle, so input auto-detection is locked to that mode (the
+    // field behaves like two separate email / phone fields).
+    var manualMode = '';
 
     function getState() {
       return store && typeof store.getState === 'function' ? (store.getState() || {}) : {};
@@ -121,6 +142,13 @@
         elements.input.classList.remove('is-success');
       }
 
+      // In phone mode the border sits on the intl-tel wrapper, not the input, so
+      // mark the group too (the drawer styles .smart-group.is-error .iti).
+      if (elements.root) {
+        var isPhoneMode = elements.input && elements.input.getAttribute('data-krepling-smart-mode') === 'phone';
+        elements.root.classList.toggle('is-error', !!isPhoneMode);
+      }
+
       setText(elements.error, message || '');
       toggleHidden(elements.error, !message);
     }
@@ -128,6 +156,10 @@
     function clearIdentifierError() {
       if (elements.input) {
         elements.input.classList.remove('is-error');
+      }
+
+      if (elements.root) {
+        elements.root.classList.remove('is-error');
       }
 
       setText(elements.error, '');
@@ -470,8 +502,15 @@
           groupNode.style.setProperty('--kp-smart-picker-width', pickerWidth + 'px');
         }
 
-        inputNode.style.setProperty('padding-left', '12px', 'important');
-        inputNode.style.setProperty('padding-right', pickerWidth + 44 + 'px', 'important');
+        if (inputNode.closest && inputNode.closest('.kp-drawer')) {
+          // Drawer: the country prefix is a flex segment (CSS), so the input
+          // only needs normal padding — no measured offset that could overlap.
+          inputNode.style.setProperty('padding-left', '14px', 'important');
+          inputNode.style.setProperty('padding-right', '44px', 'important');
+        } else {
+          inputNode.style.setProperty('padding-left', '12px', 'important');
+          inputNode.style.setProperty('padding-right', pickerWidth + 44 + 'px', 'important');
+        }
         return;
       }
 
@@ -776,6 +815,60 @@
       }
     }
 
+    // Update the field label + toggle copy to reflect the active mode.
+    function updateModeUi() {
+      var isPhone = manualMode === 'phone';
+
+      if (elements.modeLabel) {
+        elements.modeLabel.textContent = isPhone ? 'Mobile number' : 'Email address';
+      }
+
+      if (elements.modeToggle) {
+        elements.modeToggle.textContent = isPhone ? 'Use email instead' : 'Use phone instead';
+        elements.modeToggle.setAttribute('data-mode-target', isPhone ? 'email' : 'phone');
+      }
+    }
+
+    // Explicitly switch the field between email and phone (clears the value, as
+    // an email and a phone number aren't interchangeable) and lock the mode.
+    function setManualMode(mode) {
+      if (mode !== 'email' && mode !== 'phone') {
+        return;
+      }
+
+      manualMode = mode;
+
+      if (elements.input) {
+        elements.input.value = '';
+      }
+
+      clearIdentifierFields();
+
+      if (mode === 'phone') {
+        activatePhoneMode('');
+      } else {
+        deactivatePhoneMode('email');
+      }
+
+      updateModeUi();
+      setRecognizedState(false);
+      setUnrecognizedState(false);
+      hideVerified();
+      clearIdentifierError();
+      clearIdentifierStatus();
+      resetOtpState();
+      updateClearButton();
+      updateRequestButton();
+
+      if (elements.input) {
+        try {
+          elements.input.focus();
+        } catch (error) {
+          /* no-op */
+        }
+      }
+    }
+
     function setRecognizedState(isRecognized) {
       var $root = $(elements.root);
       var $flow = $(elements.flow);
@@ -1076,6 +1169,11 @@
     }
 
     function scheduleEmptyPhoneMaskReset() {
+      // Locked to phone via the toggle — keep the empty mask, don't revert mode.
+      if (manualMode === 'phone') {
+        return;
+      }
+
       if (emptyPhoneMaskResetTimerId) {
         return;
       }
@@ -1118,7 +1216,12 @@
       }
 
       elements.requestButton.hidden = otpVisible || verifiedVisible;
-      elements.requestButton.disabled = !!elements.input.disabled || !!(elements.root && elements.root.classList.contains('is-loading')) || !state.valid;
+      // Layout feedback item 5: the "Continue" / "Create account & continue" button
+      // stays clickable even when the field is empty/invalid — clicking then runs
+      // handleLookupAndSendOtp(), which shows the field warning state (`is-error`)
+      // and the inline validation message. Only disable it while the field is
+      // programmatically locked or a request is in flight.
+      elements.requestButton.disabled = !!elements.input.disabled || !!(elements.root && elements.root.classList.contains('is-loading'));
     }
 
     function startResendTimer(seconds) {
@@ -1346,6 +1449,8 @@
     function continueAsGuest() {
       var resolved = resolveIdentifierPayload();
       var fingerprint = requestFingerprint(resolved && resolved.payload ? resolved.payload : null);
+
+      trackAnalytics('passwordless_continued_as_guest', {});
 
       if (autoSubmitTimerId) {
         window.clearTimeout(autoSubmitTimerId);
@@ -1611,11 +1716,11 @@
       var channelLabel = selectedChannel === 'sms' ? 'phone' : 'email address';
 
       if (elements.otpHeading) {
-        elements.otpHeading.textContent = 'Use your saved information.';
+        elements.otpHeading.textContent = 'Enter your code';
       }
 
       if (elements.otpCopy) {
-        elements.otpCopy.textContent = 'Enter the code sent to ' + (destination || ('your ' + channelLabel)) + ' to securely use your saved information.';
+        elements.otpCopy.textContent = 'Enter the code we sent to ' + (destination || ('your ' + channelLabel)) + ' to use your saved details.';
       }
 
       if (elements.otpNote) {
@@ -1745,6 +1850,9 @@
       clearOtpError();
       populateRecoveryPanel();
       setRecoveryOption(fallbackChannel ? 'alternate_channel' : 'contact_support');
+      trackAnalytics('passwordless_recovery_shown', {
+        option: fallbackChannel ? 'alternate_channel' : 'contact_support'
+      });
 
       if (elements.otpPanel) {
         toggleHidden(elements.otpPanel, false);
@@ -1962,6 +2070,22 @@
         return window.location.href + (window.location.href.indexOf('?') === -1 ? '?' : '&') + 'krepling_refresh_ts=' + Date.now();
       }
 
+      // Inside the drawer, re-render the panel in place (revealing the
+      // authenticated/logged-in state) instead of reloading the page, which
+      // would close the drawer. Falls through to the existing reload otherwise.
+      if (
+        response &&
+        response.authenticated &&
+        window.kreplingDrawer &&
+        typeof window.kreplingDrawer.rerenderIfOpen === 'function' &&
+        window.kreplingDrawer.rerenderIfOpen()
+      ) {
+        appendAuthDebug('smart-auth:navigate-refresh', {
+          strategy: 'drawer-rerender'
+        });
+        return;
+      }
+
       if (
         response &&
         response.authenticated &&
@@ -2130,9 +2254,49 @@
       requestSessionControllerMarkup();
     }
 
+    // In the drawer, the Sign in / Guest tabs decide whether the smart field
+    // runs the account lookup + OTP. Guest checkout must NEVER trigger OTP — the
+    // email/phone is just collected for the order. Outside the drawer there are
+    // no tabs, so the original lookup behavior is preserved.
+    function isGuestTabActive() {
+      if (!elements.input || typeof elements.input.closest !== 'function') {
+        return false;
+      }
+      if (!elements.input.closest('.kp-drawer')) {
+        return false;
+      }
+      var tabRoot = elements.input.closest('[data-kp-checkout-tab]');
+      return !!tabRoot && tabRoot.getAttribute('data-kp-checkout-tab') === 'guest';
+    }
+
     function scheduleAutoSubmit() {
-      var resolved = resolveIdentifierPayload();
-      var fingerprint = requestFingerprint(resolved.payload);
+      var resolved;
+      var fingerprint;
+
+      // New checkout design (drawer): the email/phone field no longer
+      // auto-submits — the shopper must click the Continue button to run the
+      // account lookup + OTP. The verification-code field still auto-submits
+      // (see bindOtpEvents). Outside the drawer the original auto-submit
+      // behavior is preserved.
+      if (elements.input && typeof elements.input.closest === 'function' && elements.input.closest('.kp-drawer')) {
+        if (autoSubmitTimerId) {
+          window.clearTimeout(autoSubmitTimerId);
+          autoSubmitTimerId = 0;
+        }
+        return;
+      }
+
+      // Guest tab: do not look up the account or request an OTP.
+      if (isGuestTabActive()) {
+        if (autoSubmitTimerId) {
+          window.clearTimeout(autoSubmitTimerId);
+          autoSubmitTimerId = 0;
+        }
+        return;
+      }
+
+      resolved = resolveIdentifierPayload();
+      fingerprint = requestFingerprint(resolved.payload);
 
       if (autoSubmitTimerId) {
         window.clearTimeout(autoSubmitTimerId);
@@ -2166,6 +2330,11 @@
     }
 
     function handleLookupAndSendOtp() {
+      // Guest tab never looks up the account or sends an OTP.
+      if (isGuestTabActive()) {
+        return false;
+      }
+
       var resolved = resolveIdentifierPayload();
       var fingerprint = requestFingerprint(resolved.payload);
 
@@ -2215,6 +2384,12 @@
               finalizeRequestFailure();
               clearIdentifierStatus();
               return;
+            }
+
+            if (responseStatus === 1) {
+              trackAnalytics('passwordless_lookup_completed', {
+                account_existed: !!response.recognized
+              });
             }
 
             if (responseStatus === 1 && response.recognized) {
@@ -2383,6 +2558,10 @@
               showOtpPanel();
               startResendTimer(response.retry_after_seconds);
               setIdentifierStatus(response.message || 'Verification code sent.', true);
+              analyticsState.otpEntered = false;
+              trackAnalytics('passwordless_otp_sent', {
+                channel: otpContext.selectedChannel || ''
+              });
               return;
             }
 
@@ -2492,6 +2671,9 @@
 
         if (parseInt(response.status, 10) === 1) {
           otpFailureCount = 0;
+          trackAnalytics('passwordless_otp_verified', {
+            authenticated: isAuthenticated
+          });
           stopResendTimer();
           hideRecoveryPanel();
           setRecognizedState(true);
@@ -2526,6 +2708,9 @@
 
         otpFailureCount += 1;
         updateRecoveryCta();
+        trackAnalytics('passwordless_otp_failed', {
+          reason: parseInt(response.status, 10) === 3 ? 'expired' : 'incorrect'
+        });
         showOtpError(resolveOtpFailureMessage(response));
 
         window.setTimeout(function () {
@@ -2540,6 +2725,9 @@
 
         otpFailureCount += 1;
         updateRecoveryCta();
+        trackAnalytics('passwordless_otp_failed', {
+          reason: 'network_error'
+        });
         showOtpError('Unable to verify the code right now.');
 
         window.setTimeout(function () {
@@ -2585,6 +2773,11 @@
     }
 
     function switchPhoneInputToEmail(insertedText) {
+      // Locked to phone via the toggle — never auto-switch to email.
+      if (manualMode === 'phone') {
+        return;
+      }
+
       var inputNode = elements.input;
       var rawValue = elements.input ? String(elements.input.value || '') : '';
       var selectionStart = inputNode && typeof inputNode.selectionStart === 'number' ? inputNode.selectionStart : rawValue.length;
@@ -2625,6 +2818,20 @@
         nextMode = 'phone';
       }
 
+      // Respect an explicit toggle choice — don't auto-switch the field type.
+      if (manualMode === 'email' || manualMode === 'phone') {
+        nextMode = manualMode;
+      }
+
+      if (nextMode === 'email' || nextMode === 'phone') {
+        if (analyticsState.lastIdentifierEntered !== nextMode) {
+          analyticsState.lastIdentifierEntered = nextMode;
+          trackAnalytics('passwordless_identifier_entered', { type: nextMode });
+        }
+      } else {
+        analyticsState.lastIdentifierEntered = '';
+      }
+
       if (nextMode === 'phone') {
         if (previousMode !== 'phone') {
           activatePhoneMode(currentValue);
@@ -2658,6 +2865,15 @@
 
       if (currentFingerprint !== lastAutoSubmittedIdentifier) {
         lastAutoSubmittedIdentifier = '';
+      }
+
+      // Guest tab: capture the email/phone for the order WITHOUT any account
+      // lookup or OTP (the contact controller reads state.identifierPayload).
+      // The Sign in tab keeps the full lookup + OTP flow via scheduleAutoSubmit.
+      if (isGuestTabActive()) {
+        var guestIdentifier = resolveIdentifierPayload();
+        setState({ identifierPayload: guestIdentifier.valid ? guestIdentifier.payload : null });
+        return;
       }
 
       scheduleAutoSubmit();
@@ -2781,6 +2997,11 @@
           elements.input.value = pastedText;
           nextMode = detectIdentifierMode(pastedText);
 
+          // Respect an explicit toggle choice — don't auto-switch on paste.
+          if (manualMode === 'email' || manualMode === 'phone') {
+            nextMode = manualMode;
+          }
+
           if (nextMode === 'phone') {
             activatePhoneMode(pastedText);
           } else if (nextMode === 'email') {
@@ -2791,6 +3012,14 @@
           }
 
           handleIdentifierInputChange();
+        })
+        .on('focusin.kreplingLegacySmart', function () {
+          if (analyticsState.inputFocused) {
+            return;
+          }
+
+          analyticsState.inputFocused = true;
+          trackAnalytics('passwordless_input_focused', {});
         })
         .on('focusout.kreplingLegacySmart', function () {
           if (suppressBlur) {
@@ -2864,6 +3093,11 @@
           clearOtpError();
 
           if (sanitized.length === 6) {
+            if (!analyticsState.otpEntered) {
+              analyticsState.otpEntered = true;
+              trackAnalytics('passwordless_otp_entered', {});
+            }
+
             verifyOtp();
           }
         })
@@ -2878,6 +3112,11 @@
           renderOtpBoxes(elements.otpInput.value, false);
 
           if (elements.otpInput.value.length === 6) {
+            if (!analyticsState.otpEntered) {
+              analyticsState.otpEntered = true;
+              trackAnalytics('passwordless_otp_entered', {});
+            }
+
             verifyOtp();
           }
         })
@@ -2900,12 +3139,17 @@
       currentValue = elements.input.value || '';
       currentMode = detectIdentifierMode(currentValue);
 
-      if (currentMode === 'phone') {
+      // The field is an explicit email/phone toggle; default to email unless a
+      // prefilled value is clearly a phone number.
+      manualMode = currentMode === 'phone' ? 'phone' : 'email';
+
+      if (manualMode === 'phone') {
         activatePhoneMode(currentValue);
       } else {
-        setGroupMode(currentMode);
+        setGroupMode('email');
       }
 
+      updateModeUi();
       updateClearButton();
       updateRequestButton();
       renderOtpBoxes('', false);
@@ -2932,11 +3176,23 @@
           });
       }
 
+      if (elements.modeToggle) {
+        $(elements.modeToggle)
+          .off('.kreplingLegacySmart')
+          .on('click.kreplingLegacySmart', function (event) {
+            event.preventDefault();
+            setManualMode(manualMode === 'phone' ? 'email' : 'phone');
+          });
+      }
+
       if (elements.otpResendLink) {
         $(elements.otpResendLink)
           .off('.kreplingLegacySmart')
           .on('click.kreplingLegacySmart', function (event) {
             event.preventDefault();
+            trackAnalytics('passwordless_resend_clicked', {
+              channel: otpContext.selectedChannel || ''
+            });
             sendOtp();
           });
       }
@@ -2953,6 +3209,10 @@
               return;
             }
 
+            trackAnalytics('passwordless_channel_switched', {
+              from: otpContext.selectedChannel || '',
+              to: requestedChannel
+            });
             sendOtp(requestedChannel);
           });
       }
@@ -3005,7 +3265,22 @@
       normalizeIdentifier: resolveIdentifierPayload,
       sendOtp: sendOtp,
       selfManaged: true,
-      verifyOtp: verifyOtp
+      verifyOtp: verifyOtp,
+      // Validate the currently-active identifier (email OR phone — whichever mode
+      // is enabled). With showErrors, the field's warning + message are surfaced.
+      // Used by the payments controller's pay-button validation summary.
+      validate: function (showErrors) {
+        var resolved = resolveIdentifierPayload();
+        if (showErrors) {
+          if (!resolved || !resolved.valid) {
+            showIdentifierError((resolved && resolved.message) || 'Enter your email address or mobile number.');
+          } else {
+            clearIdentifierError();
+          }
+        }
+        return resolved || { valid: false };
+      },
+      clearError: clearIdentifierError
     };
   }
 

@@ -26,9 +26,9 @@
 }
 
 .kp-legacy-checkout__smart-group.is-recognized .kp-legacy-checkout__input {
-  border-color: rgba(145, 23, 242, 0.42) !important;
-  box-shadow: 0 0 0 3px rgba(145, 23, 242, 0.12);
-  background: rgba(145, 23, 242, 0.025);
+  border-color: color-mix(in srgb, var(--kp-button-color) 42%, transparent) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--kp-button-color) 12%, transparent);
+  background: color-mix(in srgb, var(--kp-button-color) 3%, var(--kp-surface-color));
 }
 
 .kp-legacy-checkout__smart-group.is-unrecognized .kp-legacy-checkout__input {
@@ -352,7 +352,7 @@
 
 .kp-legacy-checkout__recovery-option.is-selected {
   border-color: var(--kp-button-color);
-  box-shadow: 0 0 0 1px rgba(145, 23, 242, 0.24), 0 14px 28px rgba(145, 23, 242, 0.08);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--kp-button-color) 24%, transparent), 0 14px 28px color-mix(in srgb, var(--kp-button-color) 8%, transparent);
 }
 
 .kp-legacy-checkout__recovery-option-copy {

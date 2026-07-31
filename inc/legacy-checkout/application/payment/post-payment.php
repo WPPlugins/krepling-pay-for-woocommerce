@@ -57,6 +57,37 @@ if (!function_exists('krepling_new_legacy_checkout_maybe_create_signup_user_afte
             $paymentResponse['post_payment_signup_message'] = (string) $signupResult['message'];
         }
 
+        // Record on the order that a Krepling Pay account was newly created during
+        // this checkout, so the order confirmation page can show the
+        // "account created" banner. Additive meta only — does not affect the
+        // payment, signup, or session logic above. Only 'created' (a brand-new
+        // account) qualifies; 'already_created'/existing accounts are excluded.
+        if (
+            $order instanceof WC_Order &&
+            is_array($signupResult) &&
+            sanitize_key((string) ($signupResult['status'] ?? '')) === 'created'
+        ) {
+            $accountEmail = '';
+            if (!empty($signupResult['login_email'])) {
+                $accountEmail = sanitize_email((string) $signupResult['login_email']);
+            } elseif (
+                isset($signupResult['authentication']) &&
+                is_array($signupResult['authentication']) &&
+                !empty($signupResult['authentication']['login_email'])
+            ) {
+                $accountEmail = sanitize_email((string) $signupResult['authentication']['login_email']);
+            }
+            if ($accountEmail === '') {
+                $accountEmail = sanitize_email((string) $order->get_billing_email());
+            }
+
+            $order->update_meta_data('_krepling_account_created', 'yes');
+            if ($accountEmail !== '') {
+                $order->update_meta_data('_krepling_account_email', $accountEmail);
+            }
+            $order->save();
+        }
+
         if (function_exists('krepling_new_legacy_checkout_maybe_attach_address_to_created_user')) {
             $addressSaveResult = krepling_new_legacy_checkout_maybe_attach_address_to_created_user(
                 is_array($signupResult) ? $signupResult : [],

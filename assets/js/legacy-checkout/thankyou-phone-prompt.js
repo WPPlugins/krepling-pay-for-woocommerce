@@ -14,6 +14,12 @@
     }
   }
 
+  function trackAnalytics(eventName, params) {
+    if (namespace.analytics && typeof namespace.analytics.track === 'function') {
+      namespace.analytics.track(eventName, params || {});
+    }
+  }
+
   function createThankYouPhonePrompt(root, config) {
     var api = namespace.api;
     var $ = window.jQuery;
@@ -197,6 +203,10 @@
       if (!elements.otpStage || !elements.otpSuccess) {
         return;
       }
+
+      trackAnalytics('passwordless_phone_added_post_purchase', {
+        order_id: config && config.order_id ? config.order_id : ''
+      });
 
       setText(elements.otpStatus, '');
       setText(elements.otpError, '');

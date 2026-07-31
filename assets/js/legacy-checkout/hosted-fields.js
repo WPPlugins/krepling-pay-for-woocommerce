@@ -66,6 +66,61 @@
     return '';
   }
 
+  // ISO-3166-2 subdivision codes for the US and Canada. The processor (TSYS)
+  // requires the 2-letter state/province code, but the Krepling drawer's
+  // address field is free text populated from the maps service with the full
+  // name ("Ontario"). WooCommerce's own #billing_state select already yields a
+  // code, so this only changes the drawer/manual-entry path.
+  var STATE_NAME_TO_CODE = {
+    US: {
+      'ALABAMA': 'AL', 'ALASKA': 'AK', 'ARIZONA': 'AZ', 'ARKANSAS': 'AR',
+      'CALIFORNIA': 'CA', 'COLORADO': 'CO', 'CONNECTICUT': 'CT', 'DELAWARE': 'DE',
+      'DISTRICT OF COLUMBIA': 'DC', 'FLORIDA': 'FL', 'GEORGIA': 'GA', 'HAWAII': 'HI',
+      'IDAHO': 'ID', 'ILLINOIS': 'IL', 'INDIANA': 'IN', 'IOWA': 'IA', 'KANSAS': 'KS',
+      'KENTUCKY': 'KY', 'LOUISIANA': 'LA', 'MAINE': 'ME', 'MARYLAND': 'MD',
+      'MASSACHUSETTS': 'MA', 'MICHIGAN': 'MI', 'MINNESOTA': 'MN', 'MISSISSIPPI': 'MS',
+      'MISSOURI': 'MO', 'MONTANA': 'MT', 'NEBRASKA': 'NE', 'NEVADA': 'NV',
+      'NEW HAMPSHIRE': 'NH', 'NEW JERSEY': 'NJ', 'NEW MEXICO': 'NM', 'NEW YORK': 'NY',
+      'NORTH CAROLINA': 'NC', 'NORTH DAKOTA': 'ND', 'OHIO': 'OH', 'OKLAHOMA': 'OK',
+      'OREGON': 'OR', 'PENNSYLVANIA': 'PA', 'RHODE ISLAND': 'RI', 'SOUTH CAROLINA': 'SC',
+      'SOUTH DAKOTA': 'SD', 'TENNESSEE': 'TN', 'TEXAS': 'TX', 'UTAH': 'UT',
+      'VERMONT': 'VT', 'VIRGINIA': 'VA', 'WASHINGTON': 'WA', 'WEST VIRGINIA': 'WV',
+      'WISCONSIN': 'WI', 'WYOMING': 'WY', 'PUERTO RICO': 'PR'
+    },
+    CA: {
+      'ALBERTA': 'AB', 'BRITISH COLUMBIA': 'BC', 'MANITOBA': 'MB',
+      'NEW BRUNSWICK': 'NB', 'NEWFOUNDLAND AND LABRADOR': 'NL', 'NEWFOUNDLAND': 'NL',
+      'NORTHWEST TERRITORIES': 'NT', 'NOVA SCOTIA': 'NS', 'NUNAVUT': 'NU',
+      'ONTARIO': 'ON', 'PRINCE EDWARD ISLAND': 'PE', 'QUEBEC': 'QC', 'QUÉBEC': 'QC',
+      'SASKATCHEWAN': 'SK', 'YUKON': 'YT'
+    }
+  };
+
+  // Convert a state/province value to its ISO subdivision code for US/CA. Leaves
+  // already-valid 2-letter codes and any other country's value unchanged.
+  function normalizeStateCode(stateRaw, countryRaw) {
+    var state = String(stateRaw || '').trim();
+    var country = String(countryRaw || '').trim().toUpperCase();
+    var map = STATE_NAME_TO_CODE[country];
+
+    if (!state || !map) {
+      return state;
+    }
+
+    var upper = state.toUpperCase();
+
+    // Already a known 2-letter code (e.g. WooCommerce's #billing_state select).
+    if (state.length === 2) {
+      for (var name in map) {
+        if (map.hasOwnProperty(name) && map[name] === upper) {
+          return upper;
+        }
+      }
+    }
+
+    return map.hasOwnProperty(upper) ? map[upper] : state;
+  }
+
   function createHostedFieldsController(options) {
     var paymentRoot = options.paymentRoot;
     var store = options.store;
@@ -161,6 +216,37 @@
           present: cardholderName !== '',
           length: cardholderName.length,
           valid: cardholderName === '' ? false : isValidLegacyCardholderName(cardholderName)
+        }
+      };
+    }
+
+    // Per-field validity (empty / valid) for card number, expiry, CVV, and the
+    // cardholder name — used by the payments controller to show a warning under
+    // each individual card field (field-by-field) instead of one shared message.
+    function getFieldValidity() {
+      var snapshot = getHostedFieldsDebugSnapshot();
+
+      function iframeField(meta) {
+        var empty = !meta.hasState || !!meta.empty;
+        // A field only counts as valid when it is COMPLETE and passes validation.
+        // The iframe reports isValid=true for a partially-typed (not-yet-complete)
+        // value because it only runs validation once the field is complete — so
+        // without the `complete` check a partial value would look valid and the
+        // "incomplete" warning would never show.
+        return {
+          empty: empty,
+          valid: !empty && !!meta.complete && !!meta.valid
+        };
+      }
+
+      return {
+        ready: allFieldsReady(),
+        cardNumber: iframeField(snapshot.fields.cardNumber),
+        expiry: iframeField(snapshot.fields.expiry),
+        cvv: iframeField(snapshot.fields.cvv),
+        cardholder: {
+          empty: !snapshot.cardholderName.present,
+          valid: !!snapshot.cardholderName.valid
         }
       };
     }
@@ -483,7 +569,20 @@
         return;
       }
 
-      state.fieldStates[fieldName] = payload || {};
+      // Merge rather than overwrite: the SDK's `change` event can fire with a
+      // payload that omits the empty/complete/valid flags carried by
+      // `validityChange`. Overwriting would wipe those flags, making a
+      // partially-typed field read as "empty" (so the incomplete-state message
+      // never showed). Merging keeps the last-known validity per key.
+      var mergedFieldState = state.fieldStates[fieldName] || {};
+      if (payload && typeof payload === 'object') {
+        for (var payloadKey in payload) {
+          if (Object.prototype.hasOwnProperty.call(payload, payloadKey)) {
+            mergedFieldState[payloadKey] = payload[payloadKey];
+          }
+        }
+      }
+      state.fieldStates[fieldName] = mergedFieldState;
       state.dirty = true;
       state.lastTokenizedPaymentData = null;
 
@@ -505,11 +604,19 @@
         targets[fieldName].classList.toggle('is-error', !!(empty === false && valid === false));
       }
 
-      if (fieldName === 'cardNumber' && targets.cardTypeText) {
-        setText(targets.cardTypeText, normalizeBrand(payload && (payload.brand || payload.cardBrand || payload.cardType || '')));
+      // Brand-driven UI (the card-type text + logo) is only meaningful for the
+      // card-number field. Expiry / CVV events carry no brand, so updating from
+      // them would wrongly clear the detected card logo as the shopper types.
+      if (fieldName === 'cardNumber') {
+        var detectedBrand = payload && (payload.brand || payload.cardBrand || payload.cardType || '');
+
+        if (targets.cardTypeText) {
+          setText(targets.cardTypeText, normalizeBrand(detectedBrand));
+        }
+
+        updateCardLogo(detectedBrand);
       }
 
-      updateCardLogo(payload && (payload.brand || payload.cardBrand || payload.cardType || ''));
       dispatchStateChange();
     }
 
@@ -576,10 +683,30 @@
       var targets = getTargets();
       var cardholderName = targets.cardholderName ? String(targets.cardholderName.value || '').trim() : '';
       var fieldState = state.fieldStates.cardNumber || {};
-      var firstName = getCustomerFieldValue(['#billing_first_name']);
-      var lastName = getCustomerFieldValue(['#billing_last_name']);
-      var email = getCustomerFieldValue(['#billing_email']);
-      var phone = getCustomerFieldValue(['#billing_phone']);
+      // Prefer WooCommerce's billing fields (classic checkout page); fall back to
+      // the Krepling contact/address fields, which are the only ones present in
+      // the drawer (it renders the Krepling panel without WC's billing form).
+      var firstName = getCustomerFieldValue(['#billing_first_name', '[data-kp-contact-first-name]']);
+      var lastName = getCustomerFieldValue(['#billing_last_name', '[data-kp-contact-last-name]']);
+      var email = getCustomerFieldValue(['#billing_email', '[data-kp-contact-email]']);
+      var phone = getCustomerFieldValue(['#billing_phone', '[data-kp-contact-phone]']);
+      var billingCountry = getCustomerFieldValue(['#billing_country', '[data-kp-shipping-country]']);
+
+      // Saved-address flows (a logged-in shopper choosing a saved address, or one they
+      // just added) don't populate the manual [data-kp-shipping-*] fields — fall back to
+      // the chosen address held in the store so the card's billing (TSYS AVS) is filled.
+      // Guest / manual entry fills the DOM fields, so this fallback is skipped there.
+      var selectedAddress = store && typeof store.getState === 'function'
+        ? (store.getState().selectedAddress || null)
+        : null;
+      var fallbackAddress = {};
+      if (selectedAddress) {
+        var selectedBilling = selectedAddress.billing || {};
+        fallbackAddress = String(selectedBilling.line1 || '').trim()
+          ? selectedBilling
+          : (selectedAddress.shipping || {});
+      }
+      billingCountry = billingCountry || String(fallbackAddress.country || '').trim().toUpperCase();
 
       return {
         merchantId: String(getConfig().merchant_id || '').trim(),
@@ -594,12 +721,12 @@
           email: email,
           phone: phone,
           billingAddress: {
-            line1: getCustomerFieldValue(['#billing_address_1']),
-            line2: getCustomerFieldValue(['#billing_address_2']),
-            city: getCustomerFieldValue(['#billing_city']),
-            state: getCustomerFieldValue(['#billing_state']),
-            postalCode: getCustomerFieldValue(['#billing_postcode']),
-            country: getCustomerFieldValue(['#billing_country'])
+            line1: getCustomerFieldValue(['#billing_address_1', '[data-kp-shipping-line1]']) || String(fallbackAddress.line1 || '').trim(),
+            line2: getCustomerFieldValue(['#billing_address_2', '[data-kp-shipping-line2]']) || String(fallbackAddress.line2 || '').trim(),
+            city: getCustomerFieldValue(['#billing_city', '[data-kp-shipping-city]']) || String(fallbackAddress.city || '').trim(),
+            state: normalizeStateCode(getCustomerFieldValue(['#billing_state', '[data-kp-shipping-state]']) || String(fallbackAddress.state || '').trim(), billingCountry),
+            postalCode: getCustomerFieldValue(['#billing_postcode', '[data-kp-shipping-zip]']) || String(fallbackAddress.zip || '').trim(),
+            country: billingCountry
           }
         },
         paymentMethod: {
@@ -729,14 +856,31 @@
       ]).then(function (values) {
         var HostedFields = values[0];
         var authorization = values[1];
-        var instance = HostedFields.create({
+        var createOptions = {
           iframeOrigin: config.iframe_origin,
           fieldUrl: config.field_url,
           tokenizationUrl: config.tokenization_url,
           authorization: authorization,
           fieldHeight: parseInt(config.field_height, 10) || 34,
           allowedParentOrigin: window.location ? window.location.origin : ''
-        });
+        };
+
+        // In the drawer the card-brand badge is at the RIGHT of the card field, so
+        // the big default LEFT padding (which reserves room for the block's left
+        // badge) is dropped and the in-iframe text is left-aligned at 0px. The
+        // brand/CVV icons are parent-page overlays on the right, and the card/CVV
+        // text is short relative to the full-width fields, so flush-left text won't
+        // run under them. Other surfaces (block, full-page legacy) pass nothing →
+        // field.html keeps its defaults, so they're unchanged.
+        if (paymentRoot && typeof paymentRoot.closest === 'function' && paymentRoot.closest('.kp-drawer')) {
+          createOptions.fieldStyles = {
+            padX: '0px',
+            cardPadLeft: '0px',
+            cvvPadRight: '0px'
+          };
+        }
+
+        var instance = HostedFields.create(createOptions);
 
         instance.on('ready', function (payload) {
           var fieldName = payload && payload.field ? String(payload.field) : '';
@@ -1126,6 +1270,64 @@
 
     exposeDebugState();
 
+    // Read-only card summary for the collapsed "Pay with" card. The hosted-field
+    // iframe emits brand and last4 (the last four only — never the full PAN);
+    // expiry isn't emitted, so it's read defensively and is normally empty. Does
+    // not tokenize or mutate anything.
+    function getCardSummary() {
+      var cardState = state.fieldStates.cardNumber || {};
+      var expiryState = state.fieldStates.expiry || {};
+
+      return {
+        brand: normalizeBrand(cardState.brand || cardState.cardBrand || cardState.cardType || ''),
+        last4: String(cardState.last4 || cardState.lastFour || cardState.last_four || '').replace(/\D+/g, '').slice(-4),
+        expiryMonth: String(
+          expiryState.month || expiryState.expiryMonth || expiryState.expirationMonth || ''
+        ).replace(/\D+/g, ''),
+        expiryYear: String(
+          expiryState.year || expiryState.expiryYear || expiryState.expirationYear || ''
+        ).replace(/\D+/g, '')
+      };
+    }
+
+    // Best-effort focus of a hosted field (used by the "Change" expand). A secure
+    // iframe can't be reliably focused from the parent, so try, in order: the
+    // SDK's field-focus API (if any), then focusing the injected <iframe> element.
+    // All wrapped in try/catch — a harmless no-op if nothing works.
+    function focusField(fieldName) {
+      var field = fieldName || 'cardNumber';
+
+      if (!state.instance) {
+        return;
+      }
+
+      try {
+        if (typeof state.instance.focus === 'function') {
+          state.instance.focus(field);
+          return;
+        }
+
+        if (typeof state.instance.focusField === 'function') {
+          state.instance.focusField(field);
+          return;
+        }
+      } catch (error) {
+        // Fall through to the iframe-element fallback.
+      }
+
+      try {
+        var targets = getTargets();
+        var mountNode = targets[field];
+        var iframe = mountNode ? mountNode.querySelector('iframe') : null;
+
+        if (iframe && typeof iframe.focus === 'function') {
+          iframe.focus();
+        }
+      } catch (fallbackError) {
+        // Focus is best-effort; ignore SDKs/iframes that reject it.
+      }
+    }
+
     return {
       invalidateTokenizedState: function () {
         state.lastTokenizedPaymentData = null;
@@ -1135,7 +1337,10 @@
       initialize: initialize,
       isEnabled: isEnabled,
       validate: validate,
-      tokenize: tokenize
+      getFieldValidity: getFieldValidity,
+      tokenize: tokenize,
+      getCardSummary: getCardSummary,
+      focusField: focusField
     };
   }
 

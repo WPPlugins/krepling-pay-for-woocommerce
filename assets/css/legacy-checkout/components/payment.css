@@ -3,6 +3,13 @@
   gap: var(--kp-space-4);
 }
 
+/* New-card "Pay with" summary card is revealed only when JS collapses a
+   completed card, which is a drawer-only behaviour (see drawer.css). Hidden by
+   default everywhere so the full-page checkout never shows an empty card. */
+.kp-legacy-checkout__newcard-summary {
+  display: none;
+}
+
 .kp-legacy-checkout__saved-cards,
 .kp-legacy-checkout__saved-cvv {
   display: grid;
@@ -100,6 +107,20 @@
   max-width: 64px;
   max-height: 30px;
   object-fit: contain;
+}
+
+/* Inline brand badge for the "Pay with" line and the saved-card selector rows.
+   Card-network logos ship at mixed aspect ratios (square 20x20 badges vs wide
+   wordmarks like Discover at 127x22), so constrain them to one box and let
+   object-fit scale wordmarks down instead of overflowing the row. */
+.kp-legacy-checkout__card-brand-logo {
+  display: inline-block;
+  height: 20px;
+  width: auto;
+  max-width: 40px;
+  object-fit: contain;
+  vertical-align: middle;
+  flex: 0 0 auto;
 }
 
 .kp-legacy-checkout__saved-card-pill {
@@ -209,9 +230,9 @@
 .kp-legacy-checkout__saved-card-add {
   width: 100%;
   min-height: 236px;
-  border: 0;
-  border-radius: 16px;
-  background: var(--kp-input-color);
+  border: 1.5px dashed var(--kp-hair);
+  border-radius: var(--kp-radius-lg);
+  background: var(--kp-surface-2);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -326,9 +347,10 @@
   min-height: 34px;
   height: 34px;
   padding: 0 14px;
-  border: 0;
-  border-radius: var(--kp-radius-control);
+  border: 1px solid var(--kp-hair);
+  border-radius: var(--kp-radius-md);
   background: var(--kp-input-color);
+  box-shadow: var(--kp-raise-sm), var(--kp-bevel);
 }
 
 .kp-legacy-checkout .krepling-hosted-field__mount {

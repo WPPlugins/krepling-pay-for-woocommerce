@@ -269,8 +269,10 @@ if (!function_exists('krepling_subscriptions_normalize_card_type')) {
             'american express' => 'american express',
             'americanexpress' => 'american express',
             'd' => 'discover',
+            'r' => 'discover',
             'discover' => 'discover',
             'diners' => 'diners',
+            'j' => 'jcb',
             'jcb' => 'jcb',
         ];
 
@@ -297,6 +299,29 @@ if (!function_exists('krepling_subscriptions_format_card_brand_label')) {
         }
 
         return $map[$cardType] ?? ucwords($cardType);
+    }
+}
+
+if (!function_exists('krepling_subscriptions_card_brand_slug')) {
+    /**
+     * Logo filename slug (assets/images/cardType/<slug>.svg) for a card type/brand,
+     * accepting raw provider codes ("X", "V", "M"…) as well as names. '' = no logo.
+     */
+    function krepling_subscriptions_card_brand_slug($cardType)
+    {
+        $normalized = krepling_subscriptions_normalize_card_type($cardType);
+
+        $map = [
+            'visa' => 'visa',
+            'mastercard' => 'mastercard',
+            'american express' => 'amex',
+            'discover' => 'discover',
+            'diners' => 'diners',
+            'jcb' => 'jcb',
+            'unionpay' => 'unionpay',
+        ];
+
+        return $map[$normalized] ?? '';
     }
 }
 

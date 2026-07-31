@@ -1,3 +1,44 @@
+(function () {
+    // Capitalize the first letter of every word in the cardholder name as the user types.
+    // Delegated on document so it covers the field across re-renders and both checkouts;
+    // guarded so it only binds once per page.
+    if (window.__kreplingCardholderNameTitleCaseBound) {
+        return;
+    }
+    window.__kreplingCardholderNameTitleCaseBound = true;
+
+    function capitalizeCardholderWords(value) {
+        return String(value).replace(/\S+/g, function (word) {
+            return word.charAt(0).toUpperCase() + word.slice(1);
+        });
+    }
+
+    document.addEventListener('input', function (event) {
+        var node = event.target;
+
+        if (!node || node.id !== 'card_holder_name') {
+            return;
+        }
+
+        var start = node.selectionStart;
+        var end = node.selectionEnd;
+        var next = capitalizeCardholderWords(node.value);
+
+        if (next === node.value) {
+            return;
+        }
+
+        node.value = next;
+
+        // Only letter case changes, so length is unchanged and the caret stays valid.
+        try {
+            node.setSelectionRange(start, end);
+        } catch (error) {
+            // Some input states disallow setSelectionRange; safe to ignore.
+        }
+    }, true);
+})();
+
 (function() {
     function initializeKreplingSubscriptionTokenSelector(root) {
         if (!root || root.dataset.kreplingSubscriptionTokenInitialized === '1') {

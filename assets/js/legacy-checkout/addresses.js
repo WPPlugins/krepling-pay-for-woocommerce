@@ -22,6 +22,7 @@
     var elements = {
       toggle: addressRoot ? addressRoot.querySelector('[data-kp-address-toggle]') : null,
       panel: addressRoot ? addressRoot.querySelector('[data-kp-address-panel]') : null,
+      summaryLine: addressRoot ? addressRoot.querySelector('[data-kp-address-summary-line]') : null,
       cards: addressRoot ? addressRoot.querySelectorAll('[data-kp-address-card]') : [],
       shippingSummary: addressRoot ? addressRoot.querySelector('[data-kp-address-shipping-summary]') : null,
       billingSummary: addressRoot ? addressRoot.querySelector('[data-kp-address-billing-summary]') : null,
@@ -54,6 +55,11 @@
       guestManualForm: addressRoot ? addressRoot.querySelector('#address-form2') : null,
       guestManualModeEnter: addressRoot ? addressRoot.querySelector('#cantFind-button') : null,
       guestManualModeSearch: addressRoot ? addressRoot.querySelector('#searchAddress') : null,
+      guestAddressBlock: addressRoot ? addressRoot.querySelector('[data-kp-guest-address-block]') : null,
+      guestAddressFields: addressRoot ? addressRoot.querySelector('[data-kp-guest-address-fields]') : null,
+      guestAddressSummary: addressRoot ? addressRoot.querySelector('[data-kp-guest-address-summary]') : null,
+      guestAddressSummaryLine: addressRoot ? addressRoot.querySelector('[data-kp-guest-address-summary-line]') : null,
+      guestAddressChange: addressRoot ? addressRoot.querySelector('[data-kp-guest-address-change]') : null,
       shippingCity: addressRoot ? addressRoot.querySelector('[data-kp-shipping-city]') : null,
       shippingState: addressRoot ? addressRoot.querySelector('[data-kp-shipping-state]') : null,
       shippingZip: addressRoot ? addressRoot.querySelector('[data-kp-shipping-zip]') : null,
@@ -94,12 +100,39 @@
       elements.billingCountry = elements.manualBillingPanel.querySelector('[data-kp-billing-country]') || elements.billingCountry;
     }
 
+    // Guest "Deliver to … / Change" collapse is drawer-only by design: the
+    // compact card visual only exists in drawer.css, and the screenshots that
+    // drove this are the drawer. In the full-page checkout the guest fields stay
+    // open and the summary card is hidden by CSS, so these helpers no-op there.
+    var inDrawer = !!(
+      addressRoot &&
+      typeof addressRoot.closest === 'function' &&
+      addressRoot.closest('.kp-drawer')
+    );
+    var guestCollapseEnabled = inDrawer &&
+      !!elements.guestAddressBlock &&
+      !!elements.guestAddressFields &&
+      !!elements.guestAddressSummary;
+    // Collapse countdown: armed only when focus LEAVES the address block (never
+    // while the shopper is still in the fields), then folds into the card after a
+    // 3s grace delay (whether or not Apt/Unit is open). The mode toggles and
+    // "Change" cancel it.
+    var guestCollapseTimer = null;
+    // True while a "Change" expand is settling, so the summary card's button
+    // losing focus (it gets hidden) doesn't immediately re-arm the countdown.
+    var guestExpanding = false;
+    var GUEST_COLLAPSE_DELAY_APT_CLOSED = 3000;
+    var GUEST_COLLAPSE_DELAY_APT_OPEN = 3000;
+
     function syncPanelHeight() {
       if (!elements.panel) {
         return;
       }
 
-      elements.panel.style.setProperty('--kp-address-panel-height', elements.panel.scrollHeight + 'px');
+      // +24px buffer so taller drawer rows / shadows are never clipped. max-height
+      // only caps, so the extra allowance adds no visible space when content is
+      // shorter (box height stays at content height).
+      elements.panel.style.setProperty('--kp-address-panel-height', (elements.panel.scrollHeight + 24) + 'px');
     }
 
     function setExpanded(isExpanded) {
@@ -118,6 +151,235 @@
       }
 
       setExpanded(elements.toggle.getAttribute('aria-expanded') !== 'true');
+    }
+
+    function isGuestCollapsed() {
+      return !!(
+        guestCollapseEnabled &&
+        elements.guestAddressBlock.getAttribute('data-kp-guest-collapsed') === 'true'
+      );
+    }
+
+    // Display name of the selected country (the option text, e.g. "Canada"),
+    // not the value/code. Empty when nothing is chosen.
+    function getSelectedCountryLabel() {
+      var select = elements.shippingCountry;
+
+      if (!select || !valueOf(select) || typeof select.selectedIndex !== 'number' || select.selectedIndex < 0) {
+        return '';
+      }
+
+      var option = select.options ? select.options[select.selectedIndex] : null;
+
+      return option ? String(option.text || '').trim() : '';
+    }
+
+    function buildGuestSummaryText(shipping) {
+      var nextShipping = shipping || {};
+      // Street line includes the Apt/Unit (line2) when present, e.g.
+      // "480 Progress Avenue, Apt 4B".
+      var streetLine = [nextShipping.line1, nextShipping.line2]
+        .map(function (part) {
+          return String(part || '').trim();
+        })
+        .filter(Boolean)
+        .join(', ');
+      var locality = [nextShipping.city, nextShipping.state, nextShipping.zip]
+        .map(function (part) {
+          return String(part || '').trim();
+        })
+        .filter(Boolean)
+        .join(', ');
+
+      // Up to three lines (street / locality / country) so the card reads like
+      // the design. CSS renders the \n via pre-line.
+      return [streetLine, locality, getSelectedCountryLabel()].filter(Boolean).join('\n');
+    }
+
+    function isGuestAddressComplete() {
+      return !validateAddress(getShippingAddress(), {
+        line1: elements.shippingLine1,
+        city: elements.shippingCity,
+        state: elements.shippingState,
+        zip: elements.shippingZip,
+        country: elements.shippingCountry
+      }, 'shipping', false);
+    }
+
+    function clearGuestCollapseTimer() {
+      if (guestCollapseTimer) {
+        window.clearTimeout(guestCollapseTimer);
+        guestCollapseTimer = null;
+      }
+    }
+
+    // Is the optional Apt/Unit field currently revealed? Picks the field for the
+    // active mode (manual vs search) and treats it as open only when it's truly
+    // rendered (offsetParent is null while a parent form is display:none).
+    function isGuestAptOpen() {
+      var field = isVisible(elements.guestManualForm)
+        ? elements.shippingLine2Field
+        : elements.guestSearchLine2Field;
+
+      return !!(field && field.offsetParent !== null);
+    }
+
+    // Arm the collapse countdown. Called when focus leaves the address block;
+    // collapses only if the address is valid and nothing intervenes first.
+    function scheduleGuestCollapse() {
+      // Ignore the focus churn while a "Change" expand is still settling.
+      if (guestExpanding) {
+        return;
+      }
+
+      clearGuestCollapseTimer();
+
+      if (!guestCollapseEnabled || isGuestCollapsed() || !isGuestAddressComplete()) {
+        return;
+      }
+
+      var delay = isGuestAptOpen()
+        ? GUEST_COLLAPSE_DELAY_APT_OPEN
+        : GUEST_COLLAPSE_DELAY_APT_CLOSED;
+
+      guestCollapseTimer = window.setTimeout(function () {
+        guestCollapseTimer = null;
+
+        if (guestCollapseEnabled && !isGuestCollapsed() && isGuestAddressComplete()) {
+          setGuestCollapsed(true);
+        }
+      }, delay);
+    }
+
+    // Drop any in-progress transition listener and clear the inline height/
+    // overflow JS sets while animating. Leaves the fields uncapped so their box
+    // always grows to fit content (manual-entry toggle, optional line 2, etc.).
+    function releaseGuestFieldsHeight() {
+      var fields = elements.guestAddressFields;
+
+      if (!fields) {
+        return;
+      }
+
+      if (fields._kpGuestTransitionEnd) {
+        fields.removeEventListener('transitionend', fields._kpGuestTransitionEnd);
+        fields._kpGuestTransitionEnd = null;
+      }
+
+      if (!isGuestCollapsed()) {
+        fields.style.maxHeight = 'none';
+        fields.style.overflow = '';
+      }
+    }
+
+    function setGuestCollapsed(collapsed) {
+      if (!guestCollapseEnabled) {
+        return;
+      }
+
+      // The countdown has done its job (or we're expanding); stop it either way.
+      clearGuestCollapseTimer();
+
+      var fields = elements.guestAddressFields;
+
+      // Cancel any animation already in flight so a rapid collapse/expand starts
+      // from a clean state instead of stacking transitionend listeners.
+      if (fields._kpGuestTransitionEnd) {
+        fields.removeEventListener('transitionend', fields._kpGuestTransitionEnd);
+        fields._kpGuestTransitionEnd = null;
+      }
+
+      if (collapsed) {
+        if (elements.guestAddressSummaryLine) {
+          elements.guestAddressSummaryLine.textContent = buildGuestSummaryText(getShippingAddress());
+        }
+
+        // FLIP collapse: animate from the real height down to 0, clipping the
+        // overflow during the slide.
+        fields.style.overflow = 'hidden';
+        fields.style.maxHeight = fields.scrollHeight + 'px';
+        void fields.offsetHeight; // reflow so the pinned height is the start value
+        elements.guestAddressBlock.setAttribute('data-kp-guest-collapsed', 'true');
+        fields.style.maxHeight = '0px';
+      } else {
+        elements.guestAddressBlock.setAttribute('data-kp-guest-collapsed', 'false');
+
+        // FLIP expand: animate 0 -> measured height, then RELEASE the cap so the
+        // box can grow naturally afterwards. Without the release, the pinned
+        // height would clip taller content (e.g. switching to manual entry) and
+        // the overflow would spill over the section below.
+        fields.style.overflow = 'hidden';
+        fields.style.maxHeight = '0px';
+        void fields.offsetHeight;
+        fields.style.maxHeight = fields.scrollHeight + 'px';
+
+        var onTransitionEnd = function (event) {
+          // Only react to the height transition, not the opacity one.
+          if (event && event.propertyName !== 'max-height') {
+            return;
+          }
+
+          fields.style.maxHeight = 'none';
+          fields.style.overflow = '';
+          fields.removeEventListener('transitionend', onTransitionEnd);
+          fields._kpGuestTransitionEnd = null;
+        };
+
+        fields._kpGuestTransitionEnd = onTransitionEnd;
+        fields.addEventListener('transitionend', onTransitionEnd);
+      }
+    }
+
+    function collapseGuestIfComplete() {
+      if (!guestCollapseEnabled || isGuestCollapsed()) {
+        return;
+      }
+
+      if (isGuestAddressComplete()) {
+        setGuestCollapsed(true);
+      }
+    }
+
+    function expandGuestForEditing() {
+      if (!guestCollapseEnabled) {
+        return;
+      }
+
+      // Guard the whole expand: hiding the summary card blurs its (focused)
+      // "Change" button, which fires a stray focusout that would otherwise re-arm
+      // the countdown and immediately re-collapse. Held until the focus settles.
+      guestExpanding = true;
+      setGuestCollapsed(false);
+
+      // Return focus to the visible address input (search input in search mode,
+      // the manual line-1 field once the shopper has switched to manual entry).
+      var focusTarget = isVisible(elements.guestManualForm)
+        ? elements.shippingLine1
+        : elements.guestSearchInput;
+
+      window.setTimeout(function () {
+        if (focusTarget) {
+          // Suppress the autocomplete's focus-triggered suggestion menu for this
+          // one programmatic focus, so it doesn't open over the Apt/Unit control
+          // on a pre-filled address. searchAddress.js reads + clears this flag.
+          if (focusTarget.dataset) {
+            focusTarget.dataset.kpSuppressFocusLookup = '1';
+          }
+
+          try {
+            focusTarget.focus();
+          } catch (error) {
+            // Focus is best-effort; ignore environments that reject it.
+          }
+        }
+
+        // Drop any countdown the expand's focus churn slipped in, then re-enable
+        // collapse once focus has landed in the field.
+        clearGuestCollapseTimer();
+        window.setTimeout(function () {
+          guestExpanding = false;
+        }, 60);
+      }, 0);
     }
 
     function parseJsonAttribute(value) {
@@ -370,6 +632,10 @@
         }
       }, 0);
       syncPanelHeight();
+      releaseGuestFieldsHeight();
+      // Opening Apt/Unit does NOT start a countdown: the shopper is focused and
+      // about to type the unit. Collapse waits until focus leaves the block (and
+      // then uses the longer apt-open delay).
     }
 
     function setDisplay(node, value) {
@@ -382,6 +648,28 @@
 
     function isVisible(node) {
       return !!(node && window.getComputedStyle(node).display !== 'none');
+    }
+
+    // Auto-focus the primary input after a mode switch so the shopper can type
+    // right away. Deferred so the just-shown field is laid out, and the
+    // autocomplete's focus-triggered menu is suppressed for this one programmatic
+    // focus (the field is pre-filled from the other mode).
+    function focusGuestInput(node) {
+      if (!node) {
+        return;
+      }
+
+      window.setTimeout(function () {
+        if (node.dataset) {
+          node.dataset.kpSuppressFocusLookup = '1';
+        }
+
+        try {
+          node.focus();
+        } catch (error) {
+          // Focus is best-effort; ignore environments that reject it.
+        }
+      }, 0);
     }
 
     function enterGuestManualAddressMode() {
@@ -401,6 +689,15 @@
         deferWooRefresh: true
       });
       syncPanelHeight();
+      // Switching modes changes the fields' height — make sure the guest box is
+      // uncapped so the taller manual form isn't clipped (the cause of the
+      // overlap-with-payment bug).
+      releaseGuestFieldsHeight();
+      // The shopper chose to switch modes — stop any pending collapse so the
+      // fields stay open for them to type (the countdown restarts once they leave
+      // the block again).
+      clearGuestCollapseTimer();
+      focusGuestInput(elements.shippingLine1);
     }
 
     function enterGuestSearchAddressMode() {
@@ -418,6 +715,9 @@
         deferWooRefresh: true
       });
       syncPanelHeight();
+      releaseGuestFieldsHeight();
+      clearGuestCollapseTimer();
+      focusGuestInput(elements.guestSearchInput);
     }
 
     function syncGuestAddressVisibility() {
@@ -442,7 +742,7 @@
       var previousSameBilling = currentState.manualAddress
         ? !!currentState.manualAddress.sameBillingShipping
         : true;
-      var isSameBilling = !!(elements.sameBilling && elements.sameBilling.checked);
+      var isSameBilling = (!elements.sameBilling || !!elements.sameBilling.checked);
 
       if (!isSameBilling && previousSameBilling) {
         applyBillingAddressValues(getShippingAddress());
@@ -465,7 +765,7 @@
       var nextOptions = options || {};
       var nextDeferWooRefresh = !!nextOptions.deferWooRefresh;
       var nextManualAddressAffectsCheckout = manualAddressAffectsCheckout();
-      var sameBillingShipping = !!(elements.sameBilling && elements.sameBilling.checked);
+      var sameBillingShipping = (!elements.sameBilling || !!elements.sameBilling.checked);
       var shippingFromDom = getShippingAddress();
       var billingFromDom = getBillingAddress();
       var shipping = shippingFromDom;
@@ -590,7 +890,7 @@
       }
 
       shipping = getShippingAddress();
-      isSameBilling = !!(elements.sameBilling && elements.sameBilling.checked);
+      isSameBilling = (!elements.sameBilling || !!elements.sameBilling.checked);
       billing = isSameBilling
         ? {
             line1: shipping.line1,
@@ -793,8 +1093,18 @@
       }
 
       if (shouldShow && elements.shippingLine1) {
+        // In the drawer, focus without scrolling: a default focus() scrolls the
+        // not-yet-revealed field into view, which jerks the list up before the
+        // panel finishes expanding. preventScroll lets the panel just expand
+        // downward. (Full-page keeps the normal scroll-into-view behaviour.)
+        var inDrawer = typeof elements.shippingLine1.closest === 'function' &&
+          elements.shippingLine1.closest('.kp-drawer');
         window.setTimeout(function () {
-          elements.shippingLine1.focus();
+          try {
+            elements.shippingLine1.focus(inDrawer ? { preventScroll: true } : undefined);
+          } catch (error) {
+            elements.shippingLine1.focus();
+          }
         }, 0);
       }
 
@@ -862,6 +1172,17 @@
 
     function reloadAfterSuccess(message) {
       showStatus(message || 'Address updated. Reloading…');
+
+      // Inside the drawer, re-render the panel in place (so the new/updated
+      // address list and the "Deliver to" summary refresh) instead of reloading
+      // the page, which would close the drawer.
+      if (
+        window.kreplingDrawer &&
+        typeof window.kreplingDrawer.rerenderIfOpen === 'function' &&
+        window.kreplingDrawer.rerenderIfOpen()
+      ) {
+        return;
+      }
 
       window.setTimeout(function () {
         window.location.reload();
@@ -1028,6 +1349,22 @@
       syncPanelHeight();
     }
 
+    function updateAddressSummaryLine(address) {
+      if (!elements.summaryLine || !address) {
+        return;
+      }
+
+      var shipping = address.shipping || {};
+      var summary = [shipping.line1, shipping.city, shipping.zip]
+        .map(function (part) { return String(part || '').trim(); })
+        .filter(Boolean)
+        .join(', ');
+
+      if (summary) {
+        elements.summaryLine.textContent = summary;
+      }
+    }
+
     function selectCard(cardNode, options) {
       var currentState;
       var preserveManualAddress;
@@ -1057,6 +1394,7 @@
       };
 
       updateSummaries(selectedAddress);
+      updateAddressSummaryLine(selectedAddress);
       store.setState({
         selectedAddressId: selectedAddress.id,
         selectedAddress: selectedAddress,
@@ -1089,6 +1427,9 @@
               clearStatus();
               clearError();
               selectCard(cardNode);
+              // Collapse the accordion back to the compact "Deliver to" summary
+              // after the shopper picks an address (design: default + Change).
+              setExpanded(false);
             });
 
           if (
@@ -1318,6 +1659,53 @@
           .on('click.kreplingLegacyAddressManage', function () {
             removeAddress();
           });
+      }
+
+      if (guestCollapseEnabled) {
+        // Auto-collapse is armed by ONE thing: focus leaving the address block
+        // (the focusout below). The countdown never runs while the shopper is in
+        // the fields — so typing, an autocomplete pick, and opening Apt/Unit never
+        // collapse on their own. Delay is 1s (apt closed) or 3s (apt open). The
+        // mode toggles and "Change" cancel it, so switching search/manual never
+        // folds.
+        //
+        // The focusout handler is synchronous and keys off event.relatedTarget
+        // (NOT a deferred activeElement read): clicking an in-block control fires
+        // focusout first, schedules the timer, then the control's own click
+        // handler runs and cancels it — no timing race, and the browser quirk
+        // where a clicked <button> doesn't take focus is harmless because we
+        // never collapse synchronously.
+        $(elements.guestAddressBlock)
+          .off('focusout.kreplingLegacyGuestCollapse')
+          .on('focusout.kreplingLegacyGuestCollapse', function (event) {
+            var to = (event && event.relatedTarget) ||
+              (event && event.originalEvent && event.originalEvent.relatedTarget) ||
+              null;
+
+            // Focus moved to another control inside the block → still editing.
+            if (to && elements.guestAddressBlock.contains(to)) {
+              return;
+            }
+
+            // Left the block (or focus target is unknown, e.g. a button click) —
+            // arm the grace countdown; complete addresses fold in, others don't.
+            scheduleGuestCollapse();
+          });
+
+        if (elements.guestAddressChange) {
+          $(elements.guestAddressChange)
+            .off('.kreplingLegacyGuestCollapse')
+            .on('click.kreplingLegacyGuestCollapse', function (event) {
+              event.preventDefault();
+              clearStatus();
+              clearError();
+              expandGuestForEditing();
+            });
+        }
+
+        // Start collapsed when the address is already complete on load (e.g. a
+        // returning shopper whose details were pre-filled into the form).
+        collapseGuestIfComplete();
       }
 
       setManageMode('add');

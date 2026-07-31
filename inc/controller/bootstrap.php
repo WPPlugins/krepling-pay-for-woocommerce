@@ -46,6 +46,7 @@ function krepling_env_flag($name, $default = false)
 
 require_once dirname(__DIR__) . '/runtime-config.php';
 require_once __DIR__ . '/helpers.php';
+require_once __DIR__ . '/subscription-plans.php';
 require_once dirname(__DIR__, 2) . '/krepling-services-auth.php';
 require_once dirname(__DIR__, 2) . '/krepling-session.php';
 

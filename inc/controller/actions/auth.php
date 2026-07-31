@@ -108,9 +108,20 @@ function krepling_dispatch_auth_action($requestAction)
             krepling_validation_error('Enter a valid email address or phone number');
         }
 
-        $actionResponse = krepling_json_response(
-            krepling_lookup_smart_identifier($resolvedIdentifier)
-        );
+        $lookupResult = krepling_lookup_smart_identifier($resolvedIdentifier);
+
+        // record whether a recognized customer was offered
+        // passwordless authentication, so the one-time-payment charge payload can
+        // report the guest-fallback outcome. Overwritten on each lookup so it
+        // always reflects the current identifier (unrecognized -> false).
+        if (function_exists('krepling_wc_session_set')) {
+            krepling_wc_session_set(
+                'krepling_passwordless_auth_started',
+                !empty($lookupResult['recognized'])
+            );
+        }
+
+        $actionResponse = krepling_json_response($lookupResult);
         break;
 
     case 'sendSmartIdentifierOtp':

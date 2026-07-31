@@ -519,6 +519,15 @@
                 value: input.value
             });
 
+            // One-shot suppression: when focus is moved programmatically (e.g. the
+            // guest "Change" action re-focuses a pre-filled address), don't pop the
+            // suggestion menu — it would cover the Apt/Unit control. Suggestions
+            // still appear as soon as the shopper types again.
+            if (input.dataset.kpSuppressFocusLookup === "1") {
+                input.dataset.kpSuppressFocusLookup = "";
+                return;
+            }
+
             if ((input.value || "").trim().length >= 3) {
                 runLookup();
             }
@@ -687,9 +696,135 @@
         ensureMenuForInput(input);
     }
 
+    // ---- Postcode "Find" lookup (button-triggered, uses the maps GEOCODE API) ----
+    // The shopper enters a complete postcode and taps "Find". Places Autocomplete
+    // cannot resolve a complete postcode (it predicts partial input), so this uses
+    // the dedicated /maps/geocode endpoint, which returns the postcode's address
+    // components. applyDeliveryPlace() then fills city/state/zip/country; the
+    // street line is left empty (and focused) for the shopper. Country-aware via
+    // the shared "Country / region" selector, so it works for any region.
+    async function fetchGeocode(query, countryCode) {
+        var payload = { input: query, country_code: countryCode || null };
+        var token = await getPublicMapsToken(false);
+
+        try {
+            return await postJson(mapsServiceBase + "/geocode", payload, {
+                "Authorization": "Bearer " + token
+            });
+        } catch (err) {
+            if (String(err && err.message || "").indexOf("401") !== -1) {
+                token = await getPublicMapsToken(true);
+                return await postJson(mapsServiceBase + "/geocode", payload, {
+                    "Authorization": "Bearer " + token
+                });
+            }
+            throw err;
+        }
+    }
+
+    function applyPostcodePlace(place) {
+        applyDeliveryPlace(place);
+
+        // A postcode/area-level result has no street line; leave Address Line 1
+        // empty and focus it so the shopper types their house number + street.
+        if (!place.line1) {
+            setInputValue("#address1", "");
+            setInputValue("#registerSearchAddress", "");
+            var streetEl = document.querySelector("#address1");
+            if (streetEl) {
+                try { streetEl.focus(); } catch (e2) {}
+            }
+        }
+    }
+
+    function renderPostcodeResults(input, results) {
+        var menu = input._kpMenu;
+
+        if (!results || !results.length) {
+            if (menu) hideMenu(menu);
+            return;
+        }
+
+        // A single match (the usual case for a postcode) fills directly.
+        if (results.length === 1) {
+            applyPostcodePlace(results[0]);
+            if (menu) hideMenu(menu);
+            return;
+        }
+
+        if (!menu) {
+            applyPostcodePlace(results[0]);
+            return;
+        }
+
+        menu.innerHTML = "";
+        results.forEach(function (place) {
+            var row = document.createElement("div");
+            row.className = "kp-autocomplete-item";
+            row.textContent = place.formatted_address || place.postal_code || "";
+
+            row.addEventListener("mousedown", function (e) {
+                e.preventDefault();
+                applyPostcodePlace(place);
+                hideMenu(menu);
+            });
+
+            menu.appendChild(row);
+        });
+
+        menu.classList.remove("kp-autocomplete-hidden");
+    }
+
+    async function runPostcodeFinder(button) {
+        var input = document.querySelector("#registerZip");
+        if (!input) return;
+
+        if (!mapsServiceBase || !publicServiceTokenEndpoint) {
+            debug("runPostcodeFinder skipped: maps service configuration missing");
+            return;
+        }
+
+        var query = (input.value || "").trim();
+        if (query.length < 3) {
+            try { input.focus(); } catch (e2) {}
+            return;
+        }
+
+        ensureMenuForInput(input);
+
+        var countryEl = document.querySelector("#registerCountry #countryManually");
+        var countryCode = countryEl ? countryEl.value : null;
+
+        if (button) {
+            button.disabled = true;
+            button.classList.add("is-busy");
+        }
+
+        try {
+            var resp = await fetchGeocode(query, countryCode);
+            renderPostcodeResults(input, (resp && resp.results) ? resp.results : []);
+        } catch (err) {
+            debug("runPostcodeFinder failed", err);
+            hideMenu(input._kpMenu);
+        } finally {
+            if (button) {
+                button.disabled = false;
+                button.classList.remove("is-busy");
+            }
+        }
+    }
+
     document.addEventListener("DOMContentLoaded", function () {
         debug("DOMContentLoaded");
         initStaticAutocomplete();
+
+        // Delegated so it also works for the drawer's dynamically-injected DOM.
+        document.addEventListener("click", function (e) {
+            var btn = e.target && e.target.closest ? e.target.closest("[data-kp-postcode-find]") : null;
+            if (!btn) return;
+            e.preventDefault();
+            runPostcodeFinder(btn);
+        });
 
         document.addEventListener("focusin", function (e) {
             if (!isAddressInput(e.target)) return;

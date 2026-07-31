@@ -304,6 +304,9 @@
       ui: ui,
       store: store
     });
+    var authMode = safeCreate('auth mode controller', namespace.createAuthModeController, {
+      rootElement: rootElement
+    });
     var login = safeCreate('login controller', namespace.createLoginController, {
       authRoot: rootElement.querySelector('[data-kp-auth-root]'),
       store: store,
@@ -344,7 +347,8 @@
       hostedFields: hostedFields,
       addresses: addresses,
       contact: contact,
-      signup: signup
+      signup: signup,
+      smartIdentifier: smartIdentifier
     });
     var checkoutBridge = safeCreate('checkout bridge controller', namespace.createCheckoutBridgeController, {
       store: store,
@@ -368,6 +372,7 @@
     safeBind('summary controller', summary);
     safeBind('smart identifier controller', smartIdentifier);
     safeBind('identity controller', identity);
+    safeBind('auth mode controller', authMode);
     safeBind('login controller', login);
     safeBind('contact controller', contact);
     safeBind('signup controller', signup);

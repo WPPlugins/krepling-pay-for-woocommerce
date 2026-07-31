@@ -505,6 +505,14 @@ if (!function_exists('krepling_new_legacy_checkout_enqueue_thankyou_phone_prompt
         );
 
         wp_enqueue_script(
+            'krepling-new-legacy-checkout-analytics',
+            KREPLING_PLUGIN_URL . 'assets/js/legacy-checkout/analytics.js',
+            ['krepling-new-legacy-checkout-api'],
+            krepling_new_legacy_checkout_asset_version('assets/js/legacy-checkout/analytics.js'),
+            true
+        );
+
+        wp_enqueue_script(
             'krepling-new-legacy-checkout-inputmask',
             KREPLING_PLUGIN_URL . krepling_new_legacy_checkout_shared_js_relative_path('inputmask.bundle.min.js'),
             ['jquery'],
@@ -542,6 +550,7 @@ if (!function_exists('krepling_new_legacy_checkout_enqueue_thankyou_phone_prompt
             KREPLING_PLUGIN_URL . 'assets/js/legacy-checkout/thankyou-phone-prompt.js',
             [
                 'krepling-new-legacy-checkout-api',
+                'krepling-new-legacy-checkout-analytics',
                 'krepling-new-legacy-checkout-inputmask',
                 'krepling-new-legacy-checkout-intltelinput',
             ],

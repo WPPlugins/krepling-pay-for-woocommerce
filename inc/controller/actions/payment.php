@@ -1088,7 +1088,22 @@ function krepling_dispatch_payment_action($requestAction)
             }
         }
 
-        krepling_validate_wc_checkout_required_order_fields([], ['require_phone' => false]);
+        // Read the Krepling subscription selection up front so BOTH the saved-card block
+        // and the new-card block below can route subscribe-mode to the recurring create.
+        $kreplingSubscriptionSelection = function_exists('krepling_read_subscription_selection')
+            ? krepling_read_subscription_selection()
+            : ['mode' => 'one_time', 'plan_id' => ''];
+        $isKreplingSubscription = is_array($kreplingSubscriptionSelection)
+            && (($kreplingSubscriptionSelection['mode'] ?? 'one_time') === 'subscribe')
+            && (($kreplingSubscriptionSelection['plan_id'] ?? '') !== '')
+            && function_exists('krepling_legacy_checkout_subscription_payment');
+
+        // When a saved delivery address is chosen the street fields aren't posted (only
+        // addressId), so the request/customer pre-check would falsely 422. The address is
+        // resolved + validated from addressId immediately below, so skip the pre-check then.
+        if (krepling_request_int('addressId') <= 0) {
+            krepling_validate_wc_checkout_required_order_fields([], ['require_phone' => false]);
+        }
         $selectedAddress = krepling_require_checkout_address_by_id(
             $auth['user_detail'],
             krepling_request_int('addressId'),
@@ -1356,6 +1371,29 @@ function krepling_dispatch_payment_action($requestAction)
             $paymentDebug['services_saved_method_charge_available'] = $savedMethodChargeAvailable;
 
             if ($savedMethodChargeAvailable) {
+                if ($isKreplingSubscription) {
+                    // Subscribe mode + saved card: reuse the existing kpm_ token to create the
+                    // Krepling subscription (the gateway charges cycle 1 against the card's
+                    // stored billing). No re-tokenize, no separate one-time charge here.
+                    $subscriptionOrder = wc_get_order(isset($orderData['orderId']) ? absint($orderData['orderId']) : 0);
+                    if ($subscriptionOrder instanceof WC_Order) {
+                        if (function_exists('krepling_store_subscription_selection_on_order')) {
+                            krepling_store_subscription_selection_on_order($subscriptionOrder, $kreplingSubscriptionSelection);
+                        }
+                        $subscriptionResponse = krepling_legacy_checkout_subscription_payment(
+                            $subscriptionOrder,
+                            [
+                                'paymentMethodId' => $savedMethodPaymentMethodId,
+                                'customerId' => $savedMethodCustomerId,
+                            ],
+                            $kreplingSubscriptionSelection
+                        );
+                        $subscriptionResponse['debug'] = $paymentDebug;
+                        $actionResponse = krepling_json_response($subscriptionResponse);
+                        break;
+                    }
+                }
+
                 $servicesSavedMethodPayload = [
                     'payment_method_type' => 'card',
                     'order_reference' => !empty($orderData['orderKey'])
@@ -1375,11 +1413,29 @@ function krepling_dispatch_payment_action($requestAction)
                     'billing_country' => $billingCountryCode !== '' ? $billingCountryCode : (string) $billingAddress['country'],
                     'customerId' => $savedMethodCustomerId,
                     'paymentMethodId' => $savedMethodPaymentMethodId,
+                    // KRPL-202 (Alert 2): same passwordless funnel flags as the
+                    // tokenized path, so saved-card legacy checkouts also report
+                    // AuthFlowStarted / ContinuedAsGuest. Additive, non-PII booleans.
+                    'passwordless_auth_started' => function_exists('krepling_wc_session_get')
+                        ? (bool) krepling_wc_session_get('krepling_passwordless_auth_started', false)
+                        : false,
+                    'passwordless_authenticated' => is_array($auth),
                 ];
 
                 krepling_log_debug_message(
                     '[KREPLING CHECKOUT DEBUG] legacy_saved_card_services_saved_method.request => ' .
                     wp_json_encode(krepling_mask_sensitive($servicesSavedMethodPayload))
+                );
+
+                // Debug: log the actual flag values. Key names avoid "password" so the
+                // masker doesn't redact them (the real field names contain "password").
+                krepling_log_debug_message(
+                    '[KREPLING CHECKOUT DEBUG] legacy_saved_card_services_saved_method.passwordless_flags => ' .
+                    wp_json_encode([
+                        'order_id' => (string) absint($orderData['orderId'] ?? 0),
+                        'pwl_auth_started' => $servicesSavedMethodPayload['passwordless_auth_started'] ? 'true' : 'false',
+                        'pwl_authenticated' => $servicesSavedMethodPayload['passwordless_authenticated'] ? 'true' : 'false',
+                    ])
                 );
 
                 $serviceResponse = function_exists('krepling_services_json_request')
@@ -1664,6 +1720,12 @@ function krepling_dispatch_payment_action($requestAction)
             break;
         }
 
+        // The subscription selection was read at the top of this action; persist it on the
+        // (new-card) order here, where the WC_Order is available.
+        if (function_exists('krepling_store_subscription_selection_on_order')) {
+            krepling_store_subscription_selection_on_order($order, $kreplingSubscriptionSelection);
+        }
+
         $billingOrderAddress = function_exists('krepling_wc_block_payment_order_address')
             ? krepling_wc_block_payment_order_address($order, 'billing')
             : [
@@ -1889,9 +1951,20 @@ function krepling_dispatch_payment_action($requestAction)
             break;
         }
 
-        $paymentResponse = $isSubscriptionBlockPayment
-            ? krepling_subscriptions_process_block_payment($order, $tokenizedPaymentData)
-            : krepling_wc_block_payment($order, $tokenizedPaymentData);
+        if ($isKreplingSubscription) {
+            // Subscribe mode (new card just tokenized in this action): create the native
+            // Krepling subscription via /subscriptions/checkout (the gateway charges cycle 1).
+            // The order is kept + marked paid FROM that charge — NO separate one-time charge.
+            $paymentResponse = krepling_legacy_checkout_subscription_payment(
+                $order,
+                $tokenizedPaymentData,
+                $kreplingSubscriptionSelection
+            );
+        } else {
+            $paymentResponse = $isSubscriptionBlockPayment
+                ? krepling_subscriptions_process_block_payment($order, $tokenizedPaymentData)
+                : krepling_wc_block_payment($order, $tokenizedPaymentData);
+        }
         $paymentResponse = is_array($paymentResponse) ? $paymentResponse : [
             'status' => 500,
             'message' => 'Payment service returned an invalid response.',
@@ -2070,13 +2143,40 @@ function krepling_dispatch_payment_action($requestAction)
             break;
         }
 
-        $isSubscriptionBlockPayment = function_exists('krepling_subscriptions_should_process_block_checkout_order') &&
-            krepling_subscriptions_should_process_block_checkout_order($order) &&
-            function_exists('krepling_subscriptions_process_block_payment');
+        // Capture the Krepling subscription selection on the order (meta + note), then
+        // route subscribe-mode orders to the tokenized recurring create. Never blocks the
+        // charge: read downgrades subscribe-without-plan to one_time.
+        $kreplingSubscriptionSelection = function_exists('krepling_read_subscription_selection')
+            ? krepling_read_subscription_selection()
+            : ['mode' => 'one_time', 'plan_id' => ''];
 
-        $paymentResponse = $isSubscriptionBlockPayment
-            ? krepling_subscriptions_process_block_payment($order, $paymentData)
-            : krepling_wc_block_payment($order, $paymentData);
+        if (function_exists('krepling_store_subscription_selection_on_order')) {
+            krepling_store_subscription_selection_on_order($order, $kreplingSubscriptionSelection);
+        }
+
+        $isKreplingSubscription = is_array($kreplingSubscriptionSelection)
+            && (($kreplingSubscriptionSelection['mode'] ?? 'one_time') === 'subscribe')
+            && (($kreplingSubscriptionSelection['plan_id'] ?? '') !== '')
+            && function_exists('krepling_legacy_checkout_subscription_payment');
+
+        if ($isKreplingSubscription) {
+            // Subscribe mode: create the native Krepling subscription via /subscriptions/checkout
+            // (the gateway charges cycle 1). The WC order is kept + marked paid FROM that charge,
+            // so we run NO separate one-time charge here (avoids double-charging).
+            $paymentResponse = krepling_legacy_checkout_subscription_payment(
+                $order,
+                $paymentData,
+                $kreplingSubscriptionSelection
+            );
+        } else {
+            $isSubscriptionBlockPayment = function_exists('krepling_subscriptions_should_process_block_checkout_order') &&
+                krepling_subscriptions_should_process_block_checkout_order($order) &&
+                function_exists('krepling_subscriptions_process_block_payment');
+
+            $paymentResponse = $isSubscriptionBlockPayment
+                ? krepling_subscriptions_process_block_payment($order, $paymentData)
+                : krepling_wc_block_payment($order, $paymentData);
+        }
 
         if (function_exists('krepling_new_legacy_checkout_maybe_create_signup_user_after_payment')) {
             $paymentResponse = krepling_new_legacy_checkout_maybe_create_signup_user_after_payment(

@@ -154,6 +154,11 @@
             '.krepling-apple-pay__native{position:relative;display:block}',
             '.krepling-apple-pay__element{display:block;pointer-events:none;--apple-pay-button-width:100%;--apple-pay-button-height:48px;--apple-pay-button-border-radius:4px;--apple-pay-button-padding:0px;--apple-pay-button-box-sizing:border-box}',
             '.krepling-apple-pay__trigger{position:absolute;inset:0;z-index:2;width:100%;height:100%;padding:0;border:0;background:transparent;cursor:pointer;-webkit-appearance:none;appearance:none}',
+            /* This invisible button sits directly over the native black Apple Pay button
+             * to normalize click handling. Without an explicit override, the WooCommerce
+             * theme's global button:hover/:focus rule (a hardcoded purple fill) paints
+             * a solid color over it, hiding Apple Pay's required branding. */
+            '.krepling-apple-pay__trigger:hover,.krepling-apple-pay__trigger:focus,.krepling-apple-pay__trigger:focus-visible{background:transparent;border-color:transparent;outline:none}',
             '.krepling-apple-pay__fallback{width:100%;min-height:48px;display:inline-flex;align-items:center;justify-content:center;padding:12px 18px;border:0;border-radius:4px;background:#000;color:#fff;font:600 16px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;letter-spacing:-0.02em;cursor:pointer;-webkit-appearance:none;appearance:none}',
             '.krepling-apple-pay--classic .krepling-apple-pay__fallback{display:none}',
             '.krepling-apple-pay__fallback:hover,.krepling-apple-pay__fallback:focus{background:#000;color:#fff;outline:none}',
