@@ -537,8 +537,26 @@
 @keyframes koraToastOut { from { opacity: 1; }                             to   { opacity: 0; } }
 
 /* ── Mobile ── */
+/* Cart and checkout: a small orb with no label, and room under the page so it never covers a
+   field or the pay button. */
+body.woocommerce-cart .kora-launch__lbl,
+body.woocommerce-checkout .kora-launch__lbl { display: none; }
+body.woocommerce-cart .kora-launch__orb,
+body.woocommerce-checkout .kora-launch__orb { width: 48px; height: 48px; }
+body.woocommerce-cart,
+body.woocommerce-checkout { padding-bottom: 88px; }
+
+/* Phone checkout: a floating button always covers part of the form while scrolling, and the
+   shopper is already paying, so Kora steps aside here (it stays on every other page). */
+@media (max-width: 600px) {
+  body.woocommerce-checkout:not(.woocommerce-order-received) #kora-launch { display: none; }
+  body.woocommerce-checkout { padding-bottom: 0; }
+}
+
 @media (max-width: 480px) {
   #kora-launch { right: 16px; bottom: 16px; }
+  .kora-launch__lbl { display: none; }
+  .kora-launch__orb { width: 52px; height: 52px; }
   #kora-panel  { right: 0; bottom: 0; width: 100vw; max-width: 100vw; height: 100vh; max-height: 100vh; border-radius: 0; }
   .kora-feedback { right: 16px; bottom: 80px; }
 }

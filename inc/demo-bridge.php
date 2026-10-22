@@ -25,9 +25,7 @@ if (!function_exists('krepling_demo_bridge_check_token')) {
         }
 
         $provided = (string) $request->get_header('x-krepling-demo-token');
-        error_log('[krepling-demo-bridge] provided_len=' . strlen($provided) . ' origin=' . $request->get_header('origin'));
         if ($provided === '' || !hash_equals((string) KREPLING_DEMO_BRIDGE_TOKEN, $provided)) {
-            error_log('[krepling-demo-bridge] FORBIDDEN provided=' . var_export($provided, true));
             return new WP_Error('krepling_demo_bridge_forbidden', 'Invalid or missing demo bridge token.', ['status' => 403]);
         }
 

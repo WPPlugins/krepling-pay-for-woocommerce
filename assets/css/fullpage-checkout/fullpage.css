@@ -477,3 +477,8 @@ body.admin-bar .kp-fullpage-screen {
 .kp-fullpage-brand { display: inline-flex; align-items: center; gap: 10px; }
 .kp-fullpage-brand-logo { height: 32px; width: auto; max-width: 140px; object-fit: contain; border-radius: 6px; flex: none; }
 @media (max-width: 600px) { .kp-fullpage-brand-logo { height: 28px; } }
+
+/* No Krepling plans: the One-time / Subscribe choice is hidden (the script adds .hideclass). */
+.kp-subscription-section.hideclass {
+  display: none !important;
+}

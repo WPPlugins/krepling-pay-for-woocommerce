@@ -164,6 +164,7 @@
   white-space: nowrap;
 }
 
+.kp-subscription-section.hideclass,
 .kp-subscription-save.hideclass,
 .kp-subscription-plan-save.hideclass,
 .kp-subscription-compare.hideclass {

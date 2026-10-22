@@ -330,6 +330,24 @@
         cartCountEl.style.display = cartCount > 0 ? '' : 'none';
     }
 
+    // After Kora changes the cart, bring the store page up to date so the shopper never sees
+    // (or pays) a stale total. Cart and checkout pages are rebuilt from the server: reload them
+    // (Kora's session resumes from its cookie). Other pages refresh the header/mini cart in place.
+    function syncStoreCart() {
+        var body = document.body.classList;
+        var onCartOrCheckout = (body.contains('woocommerce-cart') || body.contains('woocommerce-checkout'))
+            && !body.contains('woocommerce-order-received');
+        if (onCartOrCheckout) {
+            setTimeout(function () { window.location.reload(); }, 1500);
+            return;
+        }
+        if (window.jQuery) window.jQuery(document.body).trigger('wc_fragment_refresh');
+        try {
+            var store = window.wp && window.wp.data && window.wp.data.dispatch('wc/store/cart');
+            if (store && store.invalidateResolutionForStore) store.invalidateResolutionForStore();
+        } catch (e) {}
+    }
+
     function handleAddToCart(args) {
         var productId = args.product_id;
         var quantity  = args.quantity || 1;
@@ -348,6 +366,7 @@
                         if (data.items_count) updateCartCount(data.items_count);
                     }
                     showFeedback('Added to cart!');
+                    syncStoreCart();
                     return { success: true };
                 });
             }
@@ -382,6 +401,7 @@
                         return res.clone().json().catch(function () { return null; }).then(function (data) {
                             if (data && data.items_count !== undefined) updateCartCount(data.items_count);
                             showFeedback('Removed from cart!');
+                            syncStoreCart();
                             return { success: true };
                         });
                     }

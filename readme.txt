@@ -4,7 +4,7 @@ Tags: payments, checkout, woocommerce, subscriptions, wallet
 Requires at least: 6.5
 Tested up to: 7.0
 Requires PHP: 8.0
-Stable tag: 1.3.0
+Stable tag: 1.3.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 Requires WooCommerce: 8.2
@@ -174,6 +174,15 @@ Deactivate and delete the plugin from the WordPress Plugins page.
 
 == Changelog ==
 
+= 1.3.1 =
+
+* Includes the compressed (WOFF2) checkout font files, so browsers no longer request missing fonts
+* Demo bridge (demo sites only) no longer writes request tokens to the PHP error log
+* When Kora adds or removes a product, the cart and checkout pages update straight away
+* The Kora button no longer covers checkout fields: smaller and without its label on cart and checkout pages and on phones
+* The One-time / Subscribe choice is hidden when the store has no Krepling plans
+* "Use phone instead" is shown as a link, not with the theme's button style
+
 = 1.3.0 =
 
 * Connects to Krepling's production services by default
@@ -201,6 +210,9 @@ Deactivate and delete the plugin from the WordPress Plugins page.
 * Initial release
 
 == Upgrade Notice ==
+
+= 1.3.1 =
+Checkout fonts load without missing-file errors.
 
 = 1.3.0 =
 Connects to Krepling's production services, adds saved-card and subscription renewal fixes, and supports WooCommerce block checkout.
