@@ -3,7 +3,7 @@
  * Plugin Name: Krepling Pay for WooCommerce
  * Plugin URI: https://krepling.com/
  * Description: Enable fast and secure transactions with Krepling's customer friendly checkout. Store payment information safely for card-not-present transactions.
- * Version: 1.2.0
+ * Version: 1.3.0
  * Author: Krepling
  * License: GPLv2 or later
  * License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -21,7 +21,7 @@
 defined('ABSPATH') || exit;
 
 if (!defined('KREPLING_PLUGIN_VERSION')) {
-    define('KREPLING_PLUGIN_VERSION', '1.2.0');
+    define('KREPLING_PLUGIN_VERSION', '1.3.0');
 }
 
 if (!defined('KREPLING_PLUGIN_FILE')) {
@@ -74,6 +74,7 @@ if (!function_exists('krepling_load_runtime_dependencies')) {
         require_once KREPLING_PLUGIN_DIR . 'inc/order-received/bootstrap.php';
         require_once KREPLING_PLUGIN_DIR . 'inc/aria.php';
         require_once KREPLING_PLUGIN_DIR . 'inc/aria-enqueue.php';
+        require_once KREPLING_PLUGIN_DIR . 'inc/kora-cart-handoff.php';
         if (defined('KREPLING_DEMO_MODE') && filter_var(KREPLING_DEMO_MODE, FILTER_VALIDATE_BOOLEAN) === true) {
             require_once KREPLING_PLUGIN_DIR . 'inc/demo-bridge.php';
         }
@@ -174,9 +175,11 @@ function krepling_get_checkout_display_mode()
     $settings = get_option('woocommerce_krepling_settings', []);
     $mode = isset($settings['checkout_display_mode'])
         ? sanitize_text_field((string) $settings['checkout_display_mode'])
-        : 'legacy';
+        : 'full_page';
 
-    return in_array($mode, ['legacy', 'drawer', 'full_page', 'hosted'], true) ? $mode : 'legacy';
+    // New installs (no saved mode) get the full-page checkout; stores that saved
+    // 'legacy' keep the inline layout.
+    return in_array($mode, ['legacy', 'drawer', 'full_page', 'hosted'], true) ? $mode : 'full_page';
 }
 
 /**
@@ -910,9 +913,11 @@ function krepling_get_frontend_script_data()
             'sdk_url'                => krepling_get_hosted_fields_sdk_url(),
             'iframe_origin'          => $hostedFieldsIframeOrigin,
             'field_url'              => '/hosted-fields/field.html',
-            'tokenization_url'       => $servicesBase !== ''
-                ? trailingslashit($servicesBase) . 'checkout/payment-method/tokenize'
-                : '',
+            'tokenization_url'       => defined('KREPLING_CHECKOUT_TOKENIZE_URL') && KREPLING_CHECKOUT_TOKENIZE_URL
+                ? esc_url_raw((string) KREPLING_CHECKOUT_TOKENIZE_URL)
+                : ($servicesBase !== ''
+                    ? trailingslashit($servicesBase) . 'checkout/payment-method/tokenize'
+                    : ''),
             'authorization_endpoint' => esc_url_raw(rest_url('krepling/v1/hosted-fields-auth')),
             'merchant_id'            => $merchantId,
             'field_height'           => 34,
@@ -1005,7 +1010,9 @@ function krepling_should_enqueue_express_placeholder_assets()
         return true;
     }
 
-    return is_shop() || is_product_taxonomy() || is_product() || is_cart();
+    // Checkout too: block checkout renders the Apple Pay overlay and needs these styles,
+    // otherwise the theme's button styles paint over Apple's button.
+    return is_shop() || is_product_taxonomy() || is_product() || is_cart() || (function_exists('is_checkout') && is_checkout());
 }
 
 function krepling_is_product_archive_context()
@@ -1683,6 +1690,16 @@ function krepling_remove_place_order_button_for_specific_payments($button)
         }
 
         $button = '';
+
+        // Only check fields when an order is actually being submitted. This filter
+        // also runs on every checkout render, where it showed "First name is
+        // required field" before the shopper had typed anything.
+        $isCheckoutSubmission = (function_exists('doing_action') && doing_action('woocommerce_checkout_process')) ||
+            (isset($_REQUEST['wc-ajax']) && 'checkout' === sanitize_key(wp_unslash($_REQUEST['wc-ajax'])));
+        if (!$isCheckoutSubmission) {
+            return $button;
+        }
+
         wc_clear_notices();
 
         foreach ($requiredFieldChecks as $requestKey => $fieldConfig) {
@@ -1784,3 +1801,24 @@ function krepling_enqueue_checkout_payment_refresh_script()
         true
     );
 }
+
+/**
+ * Krepling payments are refunded in the Krepling merchant portal. WooCommerce only offers
+ * "Refund manually" for this gateway, which records a refund without returning any money,
+ * so say so on the order screen.
+ */
+function krepling_admin_order_refund_notice($order_id)
+{
+    $order = function_exists('wc_get_order') ? wc_get_order($order_id) : null;
+    if (!$order || $order->get_payment_method() !== 'krepling') {
+        return;
+    }
+    ?>
+    <tr>
+        <td colspan="3" class="krepling-refund-note" style="padding-top:10px;color:#646970;text-align:right;">
+            <?php echo esc_html__('Krepling Pay refunds are issued in your Krepling merchant portal (Transactions → Refund). "Refund manually" here only records the refund in WooCommerce; it does not return money to the shopper.', 'krepling-pay-for-woocommerce'); ?>
+        </td>
+    </tr>
+    <?php
+}
+add_action('woocommerce_admin_order_totals_after_total', 'krepling_admin_order_refund_notice', 20);

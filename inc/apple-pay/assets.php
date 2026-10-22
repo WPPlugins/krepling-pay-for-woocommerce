@@ -303,7 +303,7 @@ if (!function_exists('krepling_get_apple_pay_markup')) {
         $attributes['data-krepling-display-total'] = $total;
 
         return sprintf(
-            '<div class="krepling-apple-pay krepling-apple-pay--classic krepling-apple-pay--%1$s" %2$s><div class="krepling-apple-pay__native"><apple-pay-button class="krepling-apple-pay__element" buttonstyle="black" type="%3$s" locale="%4$s" aria-hidden="true"></apple-pay-button><button type="button" class="krepling-apple-pay__trigger" aria-label="%5$s"></button></div><div class="krepling-apple-pay__status" aria-live="polite"></div></div>',
+            '<div class="krepling-apple-pay krepling-apple-pay--classic krepling-apple-pay--%1$s" %2$s><div class="krepling-apple-pay__native"><apple-pay-button class="krepling-apple-pay__element" buttonstyle="black" type="%3$s" locale="%4$s" aria-hidden="true" tabindex="-1"></apple-pay-button><button type="button" class="krepling-apple-pay__trigger" aria-label="%5$s"></button></div><div class="krepling-apple-pay__status" aria-live="polite"></div></div>',
             esc_attr($context_class),
             krepling_render_html_attributes($attributes),
             esc_attr($button_type),

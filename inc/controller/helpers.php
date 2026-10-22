@@ -27,10 +27,9 @@ if (!function_exists('krepling_debug_api_logs_enabled')) {
 if (!function_exists('krepling_debug_enabled')) {
     function krepling_debug_enabled()
     {
-        $wpDebugEnabled = defined('WP_DEBUG') && WP_DEBUG;
-        $wpDebugLogEnabled = defined('WP_DEBUG_LOG') && WP_DEBUG_LOG;
-
-        return krepling_debug_api_logs_enabled() || ($wpDebugEnabled && $wpDebugLogEnabled);
+        // Opt-in only (KREPLING_DEBUG_API_LOGS). Many hosts turn on WP_DEBUG_LOG by default,
+        // and following it wrote several lines (some with shopper emails) on every page load.
+        return krepling_debug_api_logs_enabled();
     }
 }
 

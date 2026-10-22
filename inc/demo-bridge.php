@@ -10,6 +10,8 @@ if (!defined('ABSPATH')) {
  * shop.demo.krepling.com / demo.portal.krepling.com demo pairing only, not general-purpose.
  */
 
+
+
 if (!function_exists('krepling_demo_bridge_check_token')) {
     function krepling_demo_bridge_check_token(WP_REST_Request $request)
     {
@@ -17,8 +19,15 @@ if (!function_exists('krepling_demo_bridge_check_token')) {
             return new WP_Error('krepling_demo_bridge_not_configured', 'Demo bridge token is not configured.', ['status' => 500]);
         }
 
+        // OPTIONS preflight never carries custom headers — allow it through so CORS headers can be set
+        if ($request->get_method() === 'OPTIONS') {
+            return true;
+        }
+
         $provided = (string) $request->get_header('x-krepling-demo-token');
+        error_log('[krepling-demo-bridge] provided_len=' . strlen($provided) . ' origin=' . $request->get_header('origin'));
         if ($provided === '' || !hash_equals((string) KREPLING_DEMO_BRIDGE_TOKEN, $provided)) {
+            error_log('[krepling-demo-bridge] FORBIDDEN provided=' . var_export($provided, true));
             return new WP_Error('krepling_demo_bridge_forbidden', 'Invalid or missing demo bridge token.', ['status' => 403]);
         }
 
@@ -69,86 +78,46 @@ if (!function_exists('krepling_demo_bridge_save_logo_data_url')) {
     }
 }
 
-if (!defined('KREPLING_ARIA_GATEWAY_URL')) {
-    define('KREPLING_ARIA_GATEWAY_URL', '');
-}
-if (!defined('KREPLING_ARIA_RELAY_URL')) {
-    define('KREPLING_ARIA_RELAY_URL', '');
-}
-// KREPLING_ARIA_ADMIN_SECRET must be set in wp-config.php — no default value.
-if (!defined('KREPLING_ARIA_ADMIN_SECRET')) {
-    define('KREPLING_ARIA_ADMIN_SECRET', '');
-}
+
 
 if (!function_exists('krepling_demo_bridge_sync_kora')) {
     /**
-     * Registers (first time) or updates (subsequent publishes) this store's merchant
-     * record on the Kora voice gateway, and flips the local aria_enabled/aria_token
-     * WP options so the widget actually loads on the storefront.
+     * Applies a Kora publish to the local widget settings. The gateway owns this
+     * store's voice-relay record (it creates/updates it server-side) and passes
+     * the relay token and URL here; the store never calls the relay itself.
      */
     function krepling_demo_bridge_sync_kora(array $kora, array &$settings)
     {
         $enabled = !empty($kora['enabled']);
         $settings['aria_enabled'] = $enabled ? 'yes' : 'no';
+        $settings['aria_scope']   = sanitize_text_field((string) ($kora['scope'] ?? 'checkout'));
 
         if (!$enabled) {
             return ['enabled' => false];
         }
 
-        $voice_id = sanitize_text_field((string) ($kora['voice_id'] ?? 'tiffany'));
+        $voice_id = sanitize_text_field((string) ($kora['voice_id'] ?? ''));
         $greeting = sanitize_text_field((string) ($kora['greeting'] ?? ''));
-        $extra    = sanitize_textarea_field((string) ($kora['system_prompt_extra'] ?? ''));
-        $token    = $settings['aria_token'] ?? '';
+        $settings['aria_greeting'] = $greeting;
+        $settings['aria_voice_id'] = $voice_id;
 
-        if ($token) {
-            $resp = wp_remote_request(KREPLING_ARIA_GATEWAY_URL . '/api/merchants/' . rawurlencode($token), [
-                'method'  => 'PATCH',
-                'headers' => [
-                    'Content-Type'          => 'application/json',
-                    'X-Relay-Admin-Secret'  => KREPLING_ARIA_ADMIN_SECRET,
-                ],
-                'body'    => wp_json_encode([
-                    'voice_id'             => $voice_id,
-                    'greeting'             => $greeting,
-                    'system_prompt_extra'  => $extra,
-                ]),
-                'timeout' => 8,
-            ]);
-            if (is_wp_error($resp) || wp_remote_retrieve_response_code($resp) !== 200) {
-                // Existing token is stale/invalid on the gateway — fall through and re-register.
-                $token = '';
-            }
+        $relay_token = isset($kora['relay_token']) ? sanitize_text_field((string) $kora['relay_token']) : '';
+        if ($relay_token === '' || !preg_match('/^[A-Za-z0-9_-]{16,128}$/', $relay_token)) {
+            // Older gateway that doesn't send the relay token: keep any existing
+            // token and ask for a re-publish rather than registering from here.
+            return new WP_Error(
+                'krepling_demo_kora_not_connected',
+                "Kora isn't connected yet — publish again from the merchant portal.",
+                ['status' => 409]
+            );
         }
 
-        if (!$token) {
-            $resp = wp_remote_post(KREPLING_ARIA_GATEWAY_URL . '/api/merchants', [
-                'headers' => ['Content-Type' => 'application/json'],
-                'body'    => wp_json_encode([
-                    'wp_url'               => home_url(),
-                    'store_name'           => get_bloginfo('name'),
-                    'voice_id'             => $voice_id,
-                    'greeting'             => $greeting,
-                    'system_prompt_extra'  => $extra,
-                    'voice_backend'        => 'nova_sonic',
-                ]),
-                'timeout' => 8,
-            ]);
-            if (is_wp_error($resp)) {
-                return new WP_Error('krepling_demo_kora_gateway_unreachable', $resp->get_error_message());
-            }
-            if (wp_remote_retrieve_response_code($resp) !== 200) {
-                return new WP_Error('krepling_demo_kora_gateway_error', 'Kora gateway registration failed.', ['status' => 502]);
-            }
-            $body = json_decode(wp_remote_retrieve_body($resp), true);
-            $token = $body['token'] ?? '';
-            if (!$token) {
-                return new WP_Error('krepling_demo_kora_gateway_error', 'Kora gateway did not return a token.', ['status' => 502]);
-            }
-            $settings['aria_token'] = $token;
+        $relay_url = isset($kora['relay_url']) ? esc_url_raw((string) $kora['relay_url'], ['wss']) : '';
+        $settings['aria_token']        = $relay_token;
+        if ($relay_url !== '') {
+            $settings['aria_relay_url_v2'] = $relay_url;
         }
-
-        $settings['aria_version'] = 'v2';
-        $settings['aria_relay_url_v2'] = KREPLING_ARIA_RELAY_URL;
+        $settings['aria_version']      = 'v2';
 
         return [
             'enabled'  => true,
@@ -407,15 +376,46 @@ if (!function_exists('krepling_demo_get_site_snapshot')) {
     }
 }
 
+
+if (!function_exists('krepling_demo_get_settings')) {
+    function krepling_demo_get_settings(WP_REST_Request $request)
+    {
+        $wc = get_option('woocommerce_krepling_settings', []);
+        $wc = is_array($wc) ? $wc : [];
+
+        $checkout = [
+            'primaryColor'  => $wc['plugin-btn-color'] ?? null,
+            'displayMode'   => $wc['checkout_display_mode'] ?? null,
+            'suggestionsOn' => ($wc['suggestions_enabled'] ?? '') === 'yes',
+            'express'       => isset($wc['express_methods']) ? json_decode($wc['express_methods'], true) : null,
+            'nudges'        => isset($wc['nudges']) ? json_decode($wc['nudges'], true) : null,
+        ];
+
+        $kora = [
+            'enabled'  => ($wc['aria_enabled'] ?? 'no') === 'yes',
+            'scope'    => $wc['aria_scope'] ?? null,
+            'greeting' => $wc['aria_greeting'] ?? null,
+            'voiceId'  => $wc['aria_voice_id'] ?? null,
+        ];
+
+        return rest_ensure_response(['checkout' => $checkout, 'kora' => $kora]);
+    }
+}
 if (!function_exists('krepling_register_demo_bridge_rest_routes')) {
     function krepling_register_demo_bridge_rest_routes()
     {
         register_rest_route('krepling-demo/v1', '/settings', [
-            'methods' => WP_REST_Server::CREATABLE,
-            'callback' => 'krepling_demo_update_settings',
-            'permission_callback' => 'krepling_demo_bridge_check_token',
-        ]);
-
+            [
+                'methods'             => WP_REST_Server::CREATABLE,
+                'callback'            => 'krepling_demo_update_settings',
+                'permission_callback' => 'krepling_demo_bridge_check_token',
+            ],
+            [
+                'methods'             => WP_REST_Server::READABLE,
+                'callback'            => 'krepling_demo_get_settings',
+                'permission_callback' => '__return_true',
+            ],
+        ]); /* GET+POST /settings */
         register_rest_route('krepling-demo/v1', '/site-snapshot', [
             'methods' => WP_REST_Server::READABLE,
             'callback' => 'krepling_demo_get_site_snapshot',
@@ -432,7 +432,7 @@ if (!function_exists('krepling_demo_bridge_cors_headers')) {
             return $served;
         }
 
-        $allowed_origins = ['https://demo.portal.krepling.com'];
+        $allowed_origins = ['https://demo.portal.krepling.com', 'https://portal.staging.krepling.com', 'https://docs.labs.krepling.com'];
         $origin = get_http_origin();
         if ($origin && in_array($origin, $allowed_origins, true)) {
             header('Access-Control-Allow-Origin: ' . $origin);
@@ -444,3 +444,12 @@ if (!function_exists('krepling_demo_bridge_cors_headers')) {
     }
 }
 add_filter('rest_pre_serve_request', 'krepling_demo_bridge_cors_headers', 15, 3);
+
+if (!function_exists('krepling_demo_bridge_allowed_cors_headers')) {
+    function krepling_demo_bridge_allowed_cors_headers($headers)
+    {
+        $headers[] = 'X-Krepling-Demo-Token';
+        return $headers;
+    }
+}
+add_filter('rest_allowed_cors_headers', 'krepling_demo_bridge_allowed_cors_headers');

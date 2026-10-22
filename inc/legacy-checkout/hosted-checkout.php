@@ -172,3 +172,27 @@ if (!function_exists('krepling_hosted_checkout_maybe_adopt_session')) {
     }
 }
 add_action('template_redirect', 'krepling_hosted_checkout_maybe_adopt_session', 4);
+
+/* Step 3: after paying on the hosted domain, send the shopper back to the
+ * store. The home_url rewrite above would otherwise build the order-received
+ * link on the hosted domain too, leaving the shopper on the checkout domain
+ * after paying (KRPL-447). The store's real home comes from the raw option,
+ * which the home_url filter never touches. Both domains share the same WC
+ * session (Step 2), so the order-received page shows the order there. */
+if (!function_exists('krepling_hosted_checkout_return_to_store')) {
+    function krepling_hosted_checkout_return_to_store($url)
+    {
+        if (!krepling_hosted_checkout_is_request() || !is_string($url) || $url === '') {
+            return $url;
+        }
+
+        $storeHome = (string) get_option('home');
+        $storeOrigin = preg_match('#^https?://[^/]+#', $storeHome, $m) ? $m[0] : '';
+        if ($storeOrigin === '') {
+            return $url;
+        }
+
+        return (string) preg_replace('#^https?://[^/]+#', $storeOrigin, $url);
+    }
+}
+add_filter('woocommerce_get_checkout_order_received_url', 'krepling_hosted_checkout_return_to_store', 99);

@@ -141,6 +141,11 @@
         return response.json();
       })
       .then(function (result) {
+        // Subscription carts are completed on the checkout page (the server says where).
+        if (result && result.success && result.data && result.data.redirect) {
+          window.location.assign(result.data.redirect);
+          return;
+        }
         if (result && result.success && result.data && typeof result.data.html === 'string') {
           // Injecting the markup triggers the checkout's MutationObserver, which
           // boots the panel (hosted fields, summary, contact, pay flow).
@@ -264,6 +269,15 @@
         data.set('add-to-cart', pid);
       }
     }
+    // WooCommerce's ?wc-ajax=add_to_cart reads product_id and returns an empty
+    // body without it, which made Buy now fall back to a full page reload.
+    if (!data.get('product_id') && data.get('add-to-cart')) {
+      data.set('product_id', data.get('add-to-cart'));
+    }
+    // Never post add-to-cart here as well: WooCommerce's form handler adds the item for any
+    // request carrying add-to-cart, and then the AJAX handler adds it again (Buy now put 2 in
+    // the cart for a quantity of 1).
+    data.delete('add-to-cart');
 
     btn.classList.add('is-busy');
 

@@ -59,6 +59,12 @@ if (!function_exists('krepling_drawer_checkout_should_boot')) {
             return false;
         }
 
+        // On the checkout page a subscription cart gets the full-page subscription
+        // layout (WooCommerce form inside the full-page frame), not the drawer.
+        if (function_exists('krepling_fullpage_checkout_is_standard_variant') && krepling_fullpage_checkout_is_standard_variant()) {
+            return false;
+        }
+
         // The drawer hosts the classic Krepling checkout; skip block stores.
         if (krepling_drawer_checkout_checkout_uses_blocks()) {
             return false;
@@ -236,6 +242,15 @@ if (!function_exists('krepling_drawer_checkout_ajax_render')) {
 
         if (!function_exists('krepling_get_payment_markup')) {
             wp_send_json_error(['message' => 'no_markup'], 400);
+        }
+
+        // A WooCommerce Subscriptions cart can only be placed through the WooCommerce
+        // checkout form (that's where the subscription is created); the drawer's own
+        // submission would take the money and create a plain order (MP-P-08). Send the
+        // shopper to the checkout page, which renders the full-page subscription layout.
+        if (function_exists('krepling_subscriptions_is_active') && krepling_subscriptions_is_active()
+            && function_exists('krepling_subscriptions_cart_contains_subscription') && krepling_subscriptions_cart_contains_subscription()) {
+            wp_send_json_success(['redirect' => wc_get_checkout_url()]);
         }
 
         // Recalculate cart totals so the order summary reflects current

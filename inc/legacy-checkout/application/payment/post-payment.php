@@ -30,8 +30,13 @@ if (!function_exists('krepling_new_legacy_checkout_maybe_create_signup_user_afte
 
         if (is_wp_error($signupResult)) {
             if ($order instanceof WC_Order) {
+                // Krepling only creates accounts for verified emails; a guest who paid without
+                // verifying is expected, not a failure the merchant needs to act on.
+                $needsVerification = stripos($signupResult->get_error_message(), 'verification is required') !== false;
                 $order->add_order_note(
-                    'Krepling account creation after payment failed: ' . $signupResult->get_error_message()
+                    $needsVerification
+                        ? 'Guest checkout: no Krepling Pay account was created because the shopper did not verify their email. The payment is unaffected.'
+                        : 'Krepling account creation after payment failed: ' . $signupResult->get_error_message()
                 );
                 $order->save();
             }

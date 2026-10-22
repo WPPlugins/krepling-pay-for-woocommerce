@@ -560,7 +560,9 @@ if (!function_exists('krepling_new_legacy_checkout_maybe_create_signup_user')) {
             ],
         ];
 
-        if (function_exists('krepling_debug_log')) {
+        // krepling_mask_sensitive() lives in controller/legacy-api.php, which isn't loaded
+        // on the WooCommerce place-order path (subscription checkouts crashed here).
+        if (function_exists('krepling_debug_log') && function_exists('krepling_mask_sensitive')) {
             krepling_debug_log('newLegacySignup create_user_request', krepling_mask_sensitive($saveUserData));
         }
 
@@ -613,7 +615,12 @@ if (!function_exists('krepling_new_legacy_checkout_maybe_create_signup_user')) {
 
                 if (is_array($firstDetail) && !empty($firstDetail['msg'])) {
                     $decodedMessage = (string) $firstDetail['msg'];
+                } elseif (is_string($firstDetail) && $firstDetail !== '') {
+                    // The gateway's own validation errors arrive as {"detail": ["..."]}.
+                    $decodedMessage = $firstDetail;
                 }
+            } elseif ($decodedMessage === '' && !empty($decodedResponse['detail']) && is_string($decodedResponse['detail'])) {
+                $decodedMessage = (string) $decodedResponse['detail'];
             }
 
             $responseShape = [

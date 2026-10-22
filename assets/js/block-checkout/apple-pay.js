@@ -158,6 +158,8 @@
                             : 'en-US',
                         style: buttonStyle,
                         'aria-hidden': 'true',
+                        // Decorative: the transparent trigger button on top is the real control.
+                        tabIndex: -1,
                     }),
                     createElement('button', {
                         type: 'button',

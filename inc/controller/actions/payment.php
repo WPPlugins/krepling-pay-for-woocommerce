@@ -109,9 +109,56 @@ if (!function_exists('krepling_checkout_source_currency_symbol')) {
     }
 }
 
+if (!function_exists('krepling_store_gift_choice_from_request')) {
+    /**
+     * Checkout Builder "gift" nudge: keep the shopper's choice on the order (meta + a
+     * note the merchant sees). Idempotent, so a retried payment doesn't add a second note.
+     */
+    function krepling_store_gift_choice_from_request($order)
+    {
+        if (!($order instanceof WC_Order) || !function_exists('krepling_request_bool') || !krepling_request_bool('kp_order_is_gift')) {
+            return;
+        }
+        if ($order->get_meta('_krepling_is_gift') === 'yes') {
+            return;
+        }
+
+        $order->update_meta_data('_krepling_is_gift', 'yes');
+        $order->save();
+        $order->add_order_note(__('The customer marked this order as a gift.', 'krepling-pay-for-woocommerce'));
+    }
+}
+
+if (!function_exists('krepling_subscription_cart_needs_woocommerce_checkout')) {
+    /**
+     * A WooCommerce Subscriptions cart must be placed through the WooCommerce checkout
+     * form; Krepling's self-contained payment would charge the card and create a plain
+     * order with no subscription (MP-P-08). Paying an existing order (order-pay) is fine.
+     */
+    function krepling_subscription_cart_needs_woocommerce_checkout()
+    {
+        if (function_exists('krepling_request_int') && krepling_request_int('order_id') > 0) {
+            return false;
+        }
+
+        return function_exists('krepling_subscriptions_is_active') && krepling_subscriptions_is_active()
+            && function_exists('krepling_subscriptions_cart_contains_subscription') && krepling_subscriptions_cart_contains_subscription();
+    }
+}
+
 function krepling_dispatch_payment_action($requestAction)
 {
     $actionResponse = null;
+
+    if (in_array($requestAction, ['pay', 'legacyTokenizedPayment'], true) && krepling_subscription_cart_needs_woocommerce_checkout()) {
+        return krepling_json_response([
+            'status' => 409,
+            'message' => __('Your cart has a subscription. Please complete it on the checkout page.', 'krepling-pay-for-woocommerce'),
+            'card_details_status' => 1,
+            'thankyou_url' => null,
+            'redirect_url' => function_exists('wc_get_checkout_url') ? wc_get_checkout_url() : '',
+        ]);
+    }
     $wcCart = function_exists('krepling_controller_cart_metric')
         ? krepling_controller_cart_metric('wc_cart', null)
         : null;
@@ -1158,6 +1205,7 @@ function krepling_dispatch_payment_action($requestAction)
         $orderData = krepling_Get_Or_Create_Pending_Order($placeOrderData);
 
         $chargeOrder = wc_get_order(isset($orderData['orderId']) ? absint($orderData['orderId']) : 0);
+        krepling_store_gift_choice_from_request($chargeOrder);
 
         // Call Payment API
         $cartTotals = function_exists('krepling_current_charge_amounts')
@@ -1725,6 +1773,7 @@ function krepling_dispatch_payment_action($requestAction)
         if (function_exists('krepling_store_subscription_selection_on_order')) {
             krepling_store_subscription_selection_on_order($order, $kreplingSubscriptionSelection);
         }
+        krepling_store_gift_choice_from_request($order);
 
         $billingOrderAddress = function_exists('krepling_wc_block_payment_order_address')
             ? krepling_wc_block_payment_order_address($order, 'billing')
@@ -2153,6 +2202,7 @@ function krepling_dispatch_payment_action($requestAction)
         if (function_exists('krepling_store_subscription_selection_on_order')) {
             krepling_store_subscription_selection_on_order($order, $kreplingSubscriptionSelection);
         }
+        krepling_store_gift_choice_from_request($order);
 
         $isKreplingSubscription = is_array($kreplingSubscriptionSelection)
             && (($kreplingSubscriptionSelection['mode'] ?? 'one_time') === 'subscribe')

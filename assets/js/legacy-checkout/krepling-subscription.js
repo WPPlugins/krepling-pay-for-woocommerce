@@ -156,9 +156,16 @@ function getKreplingSubscriptionPlanUnitLabel(plan) {
     }
 }
 
+// Number of charges for a fixed-length plan (the gateway's payment_count); 0 = until cancelled.
 function getKreplingSubscriptionPlanRawIntervalCount(plan) {
-    var count = parseInt(plan && plan.interval_count || 0, 10);
+    var count = parseInt(plan && plan.payment_count || 0, 10);
     return isNaN(count) || count < 0 ? 0 : count;
+}
+
+// One charge every N billing_interval units (the gateway's interval_count; 0 counts as 1).
+function getKreplingSubscriptionPlanPeriodCount(plan) {
+    var count = parseInt(plan && plan.interval_count || 1, 10);
+    return isNaN(count) || count < 1 ? 1 : count;
 }
 
 function getKreplingSubscriptionPlanBillingIntervalUnit(plan, count) {
@@ -314,7 +321,7 @@ function getKreplingSubscriptionPlanEndDateCopy(plan) {
     var endDate = new Date();
 
     endDate.setHours(0, 0, 0, 0);
-    endDate = addKreplingDateUnits(endDate, intervalCount, billingInterval);
+    endDate = addKreplingDateUnits(endDate, intervalCount * getKreplingSubscriptionPlanPeriodCount(plan), billingInterval);
     endDate.setDate(endDate.getDate() - 1);
 
     return 'Ends on ' + formatKreplingLongDate(endDate);
@@ -332,7 +339,7 @@ function getKreplingSubscriptionPlanChargeCadence(plan) {
     }
 
     return {
-        count: 1,
+        count: getKreplingSubscriptionPlanPeriodCount(plan),
         unit: normalizeKreplingSubscriptionPlanCadenceUnit(plan && (plan.billing_interval || plan.interval_unit) || 'month')
     };
 }
@@ -598,7 +605,27 @@ function updateKreplingPrimaryButtonLabels() {
 
     setKreplingPrimaryButtonLabel($('#complete_payment'), label, false);
     setKreplingPrimaryButtonLabel($('#saveCard_payment'), label, false);
-    setKreplingPrimaryButtonLabel($('#btnFirstStep'), label, true);
+    updateKreplingFullPagePayButton();
+}
+
+// The full-page checkout's #btnFirstStep is a <button> showing "Pay $X": keep X equal to
+// what will be charged now (the discounted subscribe price when a plan is selected).
+function updateKreplingFullPagePayButton() {
+    var $button = $('#btnFirstStep');
+    if (!$button.length || !$button.is('button') || $button.prop('disabled')) {
+        return;
+    }
+    var current = $.trim($button.text());
+    if (current === 'Please wait...' || current === 'Processing...' || !/^\S*\s*Pay\b/.test(current) || /Pay now$/.test(current)) {
+        return;
+    }
+    var subscribing = kreplingSubscriptionState.selectedMode === 'subscribe';
+    var plan = subscribing ? findKreplingSubscriptionPlan(kreplingSubscriptionState.selectedPlanId) : null;
+    var amountMinor = plan ? getKreplingSubscriptionPlanDisplayMinor(plan) : getKreplingCheckoutTotalMinorAmount();
+    if (!(amountMinor > 0)) {
+        return;
+    }
+    $button.text('\uD83D\uDD12 Pay ' + formatKreplingCheckoutMinorAmount(amountMinor) + (plan ? ' and subscribe' : ''));
 }
 
 function updateKreplingSubscriptionSummaryHelper() {

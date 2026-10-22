@@ -487,6 +487,11 @@ if ($kpSuggestionsEnabled && function_exists('wc_get_products')) {
          */
         $kpSubOneTimeTotal = number_format((float) ($orderSummary['total'] ?? 0), 2, '.', '');
         $kpSubCurrencySymbol = (string) ($orderSummary['currency_symbol'] ?? '$');
+        /* Not on WooCommerce-form checkouts (a WooCommerce Subscriptions cart, a
+         * subscription payment change, order-pay): the order is placed by WooCommerce,
+         * which never reads this choice, so "Subscribe" would only mislead next to a
+         * product that is already a subscription (KRPL-454). */
+        if (!$usesStandardCheckout) :
         ?>
         <div
             class="kp-subscription-section hideclass"
@@ -536,6 +541,7 @@ if ($kpSuggestionsEnabled && function_exists('wc_get_products')) {
             <input type="hidden" id="kpSubscriptionPlanIntervalCount" name="subscription_plan_interval_count" value="1">
             <input type="hidden" id="kpSubscriptionPlanDiscountRule" name="subscription_plan_discount_rule" value="0">
         </div>
+        <?php endif; ?>
 
         <?php if ($isAuthenticated) : ?>
             <?php
@@ -761,7 +767,7 @@ if ($kpSuggestionsEnabled && function_exists('wc_get_products')) {
                             </dd>
                         </div>
                     </dl>
-                    <?php if ($kpNudgeGift) : ?>
+                    <?php if ($kpNudgeGift && !$usesStandardCheckout) : ?>
                         <label class="kp-legacy-checkout__gift-row">
                             <input type="checkbox" name="kp_order_is_gift" value="1" data-kp-gift-checkbox>
                             <?php esc_html_e('This order is a gift', 'krepling-pay-for-woocommerce'); ?>
@@ -1736,7 +1742,7 @@ if ($kpSuggestionsEnabled && function_exists('wc_get_products')) {
                         <p class="kp-legacy-checkout__muted">
                             <?php
                             if ($usesStandardCheckout && $hasSavedPaymentMethods) {
-                                echo esc_html__('Subscription checkout hands off to WooCommerce\'s Place order flow, so secure new-card entry is used for this step.', 'krepling-pay-for-woocommerce');
+                                echo esc_html__('Enter your card below for this subscription. Saved cards can\'t be used for subscription orders yet.', 'krepling-pay-for-woocommerce');
                             } else {
                                 echo $showSavedPaymentMethods
                                 ? esc_html__('Authenticated sessions can use a saved card or switch to a securely tokenized new card.', 'krepling-pay-for-woocommerce')
@@ -2028,6 +2034,29 @@ if ($kpSuggestionsEnabled && function_exists('wc_get_products')) {
 
                         <div class="kp-legacy-checkout__actions">
                             <?php if ($usesStandardCheckout) : ?>
+                                <?php /* Checkout Builder nudges on WooCommerce-form checkouts
+                                 * (subscription carts, KRPL-454): same lines as the
+                                 * self-contained checkout. The gift box sits inside the
+                                 * WooCommerce form, so it's saved with the order. */ ?>
+                                <?php foreach ($kpCustomNudges as $kpNudgeText) : ?>
+                                    <p class="kp-legacy-checkout__nudge-line"><span aria-hidden="true">&#10022;</span> <?php echo esc_html($kpNudgeText); ?></p>
+                                <?php endforeach; ?>
+                                <?php if ($kpUrgencyStockLine !== '') : ?>
+                                    <p class="kp-legacy-checkout__urgency-line"><span class="kp-legacy-checkout__urgency-dot" aria-hidden="true"></span> <?php echo esc_html($kpUrgencyStockLine); ?></p>
+                                <?php endif; ?>
+                                <?php if ($kpNudgeGift) : ?>
+                                    <label class="kp-legacy-checkout__gift-row">
+                                        <input type="checkbox" name="kp_order_is_gift" value="1" data-kp-gift-checkbox>
+                                        <?php esc_html_e('This order is a gift', 'krepling-pay-for-woocommerce'); ?>
+                                    </label>
+                                <?php endif; ?>
+                                <?php if ($kpNudgeTrust) : ?>
+                                    <div class="kp-legacy-checkout__trust-badges" data-kp-trust-badges>
+                                        <span><span aria-hidden="true">&#128737;</span> <?php esc_html_e('Buyer protection', 'krepling-pay-for-woocommerce'); ?></span>
+                                        <span><span aria-hidden="true">&#128274;</span> <?php esc_html_e('SSL secure', 'krepling-pay-for-woocommerce'); ?></span>
+                                        <span><span aria-hidden="true">&#128260;</span> <?php esc_html_e('Easy returns', 'krepling-pay-for-woocommerce'); ?></span>
+                                    </div>
+                                <?php endif; ?>
                                 <p class="kp-legacy-checkout__notice kp-legacy-checkout__bridge-note">
                                     <?php esc_html_e('Review the Krepling payment details above, then use WooCommerce\'s Place order button to start or update the subscription.', 'krepling-pay-for-woocommerce'); ?>
                                 </p>

@@ -10,7 +10,12 @@ if (!function_exists('krepling_subscriptions_get_targets_for_order')) {
         if (function_exists('wcs_get_subscriptions_for_order')) {
             $subscriptions = wcs_get_subscriptions_for_order($order, ['order_type' => 'parent']);
             if (empty($subscriptions)) {
-                $subscriptions = wcs_get_subscriptions_for_order($order);
+                // Not a sign-up order: a renewal the shopper is paying (e.g. after a
+                // failed renewal), a switch or a resubscribe. The card they pay with
+                // becomes the subscription's card for future renewals (KRPL-455);
+                // wcs_get_subscriptions_for_order()'s default only matches parent
+                // orders, so this used to update the renewal order alone.
+                $subscriptions = wcs_get_subscriptions_for_order($order, ['order_type' => ['renewal', 'switch', 'resubscribe']]);
             }
 
             foreach ((array) $subscriptions as $subscription) {
@@ -62,6 +67,7 @@ if (!function_exists('krepling_subscriptions_store_meta_on_targets')) {
                 krepling_subscriptions_build_payment_method_title($gateway, $recurringMeta)
             );
             krepling_subscriptions_save_recurring_meta($target, $recurringMeta);
+            krepling_subscriptions_sync_card_display_meta($target);
 
             if ($paymentTokenId > 0) {
                 krepling_subscriptions_attach_payment_token_to_order($target, $paymentTokenId);
@@ -69,6 +75,26 @@ if (!function_exists('krepling_subscriptions_store_meta_on_targets')) {
 
             if ($note !== '') {
                 $target->add_order_note($note);
+            }
+
+            // A shopper paid a renewal (e.g. after it failed): the subscription now
+            // renews on that card (KRPL-455). Say so where the merchant looks.
+            $sourceOrder = reset($targets);
+            if (
+                $target !== $sourceOrder &&
+                function_exists('wcs_is_subscription') && wcs_is_subscription($target) &&
+                $sourceOrder instanceof WC_Order &&
+                function_exists('wcs_order_contains_renewal') && wcs_order_contains_renewal($sourceOrder)
+            ) {
+                $last4 = (string) $target->get_meta('_krepling_card_last4');
+                $brand = (string) $target->get_meta('_krepling_card_brand');
+                $target->add_order_note(sprintf(
+                    /* translators: 1: card brand, 2: last four digits, 3: renewal order number. */
+                    __('Future renewals will use the %1$s card ending %2$s, paid on renewal order #%3$s.', 'krepling-pay-for-woocommerce'),
+                    $brand !== '' ? ucfirst($brand) : __('new', 'krepling-pay-for-woocommerce'),
+                    $last4 !== '' ? $last4 : '????',
+                    $sourceOrder->get_order_number()
+                ));
             }
 
             $target->save();
@@ -355,6 +381,14 @@ if (!function_exists('krepling_subscriptions_process_payment')) {
 if (!function_exists('krepling_subscriptions_process_block_payment')) {
     function krepling_subscriptions_process_block_payment(WC_Order $order, array $paymentData = [])
     {
+        // A retry after a dropped connection must not start (and charge) a second subscription.
+        if (function_exists('krepling_already_paid_response')) {
+            $alreadyPaid = krepling_already_paid_response($order);
+            if ($alreadyPaid !== null) {
+                return $alreadyPaid;
+            }
+        }
+
         $gateway = krepling_subscriptions_get_gateway_instance();
         $isSubscriptionContext = krepling_subscriptions_should_process_block_checkout_order($order);
 
@@ -443,9 +477,14 @@ if (!function_exists('krepling_subscriptions_process_scheduled_payment')) {
             }
         }
 
+        // Most specific first: the renewal order (WooCommerce Subscriptions copies the
+        // subscription's current payment details onto it), then the subscription, then
+        // its original order only to fill gaps. Merging the other way round let the
+        // original order's card win, so a subscription whose card had been changed was
+        // still charged on the sign-up card (KRPL-455).
         $recurringMeta = [];
         foreach ($sources as $source) {
-            $recurringMeta = array_merge($recurringMeta, array_filter(krepling_subscriptions_get_recurring_meta($source)));
+            $recurringMeta = array_merge(array_filter(krepling_subscriptions_get_recurring_meta($source)), $recurringMeta);
             $recurringMeta = krepling_subscriptions_fill_recurring_meta_from_payment_token($recurringMeta, $source);
         }
 
@@ -459,11 +498,7 @@ if (!function_exists('krepling_subscriptions_process_scheduled_payment')) {
             $renewalOrder->add_order_note('Krepling renewal payment could not start because the subscription is still linked to legacy stored payment details. Reconnect the payment method from My Account before the next automatic renewal.');
             $renewalOrder->save();
 
-            if (class_exists('WC_Subscriptions_Manager') && is_callable(['WC_Subscriptions_Manager', 'process_subscription_payment_failure_on_order'])) {
-                WC_Subscriptions_Manager::process_subscription_payment_failure_on_order($renewalOrder);
-            } else {
-                $renewalOrder->update_status('failed', 'Krepling renewal payment failed because the subscription is still linked to legacy stored payment details.');
-            }
+            krepling_subscriptions_fail_renewal_order($renewalOrder, 'Krepling renewal payment failed because the subscription is still linked to legacy stored payment details.');
 
             return;
         }
@@ -516,14 +551,42 @@ if (!function_exists('krepling_subscriptions_process_scheduled_payment')) {
             $renewalOrder->add_order_note('Krepling scheduled subscription renewal payment completed successfully.');
             $renewalOrder->save();
         } catch (Throwable $throwable) {
-            $renewalOrder->add_order_note('Krepling renewal payment failed: ' . $throwable->getMessage());
-            $renewalOrder->save();
+            krepling_subscriptions_fail_renewal_order($renewalOrder, 'Krepling renewal payment failed: ' . $throwable->getMessage());
+        }
+    }
+}
 
-            if (class_exists('WC_Subscriptions_Manager') && is_callable(['WC_Subscriptions_Manager', 'process_subscription_payment_failure_on_order'])) {
-                WC_Subscriptions_Manager::process_subscription_payment_failure_on_order($renewalOrder);
-            } else {
-                $renewalOrder->update_status('failed', 'Krepling renewal payment failed: ' . $throwable->getMessage());
+if (!function_exists('krepling_subscriptions_fail_renewal_order')) {
+    /**
+     * Mark a renewal order Failed the way WooCommerce Subscriptions expects from a
+     * gateway (KRPL-455). Subscriptions listens for a renewal order moving to
+     * failed: it records the failed payment and puts the subscription On hold, so
+     * the shopper can pay the order or update their card. Calling
+     * process_subscription_payment_failure_on_order() alone left the order
+     * "Pending payment". That call stays as a fallback for a subscription that
+     * is somehow still active afterwards.
+     */
+    function krepling_subscriptions_fail_renewal_order(WC_Order $renewalOrder, $message)
+    {
+        if (!$renewalOrder->has_status('failed')) {
+            $renewalOrder->update_status('failed', $message);
+        } else {
+            $renewalOrder->add_order_note($message);
+        }
+
+        if (!function_exists('wcs_get_subscriptions_for_renewal_order')) {
+            return;
+        }
+
+        $stillActive = false;
+        foreach ((array) wcs_get_subscriptions_for_renewal_order($renewalOrder) as $subscription) {
+            if (is_object($subscription) && method_exists($subscription, 'has_status') && $subscription->has_status('active')) {
+                $stillActive = true;
             }
+        }
+
+        if ($stillActive && class_exists('WC_Subscriptions_Manager') && is_callable(['WC_Subscriptions_Manager', 'process_subscription_payment_failure_on_order'])) {
+            WC_Subscriptions_Manager::process_subscription_payment_failure_on_order($renewalOrder);
         }
     }
 }
@@ -697,6 +760,54 @@ if (!function_exists('krepling_subscriptions_changed_failing_payment_method')) {
                 krepling_subscriptions_copy_recurring_meta($renewalOrder, $subscription);
                 $subscription->save();
             }
+        }
+    }
+}
+
+if (!function_exists('krepling_subscriptions_failing_payment_method_updated')) {
+    /**
+     * WooCommerce Subscriptions: a failed renewal was paid, so future renewals should
+     * use the payment method on that renewal order. On Krepling's own checkout path
+     * this fires from payment_complete(), before the new card is stored; that store
+     * (krepling_subscriptions_store_meta_on_targets) then updates the subscription
+     * too. This keeps any other path (e.g. a merchant marking it paid) in step.
+     */
+    function krepling_subscriptions_failing_payment_method_updated($subscription, $renewalOrder)
+    {
+        if (!($subscription instanceof WC_Order) || !($renewalOrder instanceof WC_Order)) {
+            return;
+        }
+
+        krepling_subscriptions_copy_recurring_meta($renewalOrder, $subscription);
+        krepling_subscriptions_sync_card_display_meta($subscription);
+        $subscription->save();
+    }
+}
+
+if (!function_exists('krepling_subscriptions_sync_card_display_meta')) {
+    /**
+     * Keep the display copy of the card (masked number, type, expiry) in step with
+     * the _krepling_card_* fields of the card that last paid. Recurring meta without a
+     * masked number used to leave the previous card's "**** 5439" in place.
+     */
+    function krepling_subscriptions_sync_card_display_meta(WC_Order $target)
+    {
+        $last4 = preg_replace('/\D+/', '', (string) $target->get_meta('_krepling_card_last4'));
+        if (strlen($last4) !== 4) {
+            return;
+        }
+
+        $target->update_meta_data('_krepling_recurring_masked_card', '**** **** **** ' . $last4);
+
+        $brand = sanitize_key((string) $target->get_meta('_krepling_card_brand'));
+        if ($brand !== '') {
+            $target->update_meta_data('_krepling_recurring_card_type', $brand);
+        }
+
+        $month = absint($target->get_meta('_krepling_card_expiry_month'));
+        $year = absint($target->get_meta('_krepling_card_expiry_year'));
+        if ($month >= 1 && $month <= 12 && $year > 0) {
+            $target->update_meta_data('_krepling_recurring_card_expiry', sprintf('%02d/%02d', $month, $year % 100));
         }
     }
 }

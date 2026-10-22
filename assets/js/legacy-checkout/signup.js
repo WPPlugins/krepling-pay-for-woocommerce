@@ -284,7 +284,7 @@
         var response = parseResponse(rawResponse);
         var responseStatus = parseInt(response.status, 10);
 
-        if (responseStatus === 1 || responseStatus === 2) {
+        if (isSuccessStatus(responseStatus)) {
           store.setState({
             signupOtpSent: true,
             signupEmailVerified: false,
@@ -303,6 +303,12 @@
         setBusy(elements.sendButton, false);
         setBusy(elements.resendButton, false);
       });
+    }
+
+    // The services API answers with HTTP-style statuses (200/201) while older
+    // endpoints used 1/2; both mean success (same rule as login.js, addresses.js).
+    function isSuccessStatus(status) {
+      return status === 1 || status === 2 || (status >= 200 && status < 300);
     }
 
     function verifyEmailOtp() {
@@ -336,7 +342,7 @@
       }).done(function (rawResponse) {
         var response = parseResponse(rawResponse);
 
-        if (parseInt(response.status, 10) === 1) {
+        if (isSuccessStatus(parseInt(response.status, 10))) {
           store.setState({
             signupEmailVerified: true,
             signupOtpSent: true,

@@ -55,10 +55,15 @@ if (!has_action('wcs_save_other_payment_meta', 'krepling_subscriptions_save_othe
     );
 }
 
-if (!has_action('woocommerce_subscriptions_changed_failing_payment_method_krepling', 'krepling_subscriptions_changed_failing_payment_method')) {
+// A shopper paid a failed renewal (KRPL-455): future renewals must use the card they
+// just paid with. WooCommerce Subscriptions 2.0+ fires this action with
+// ($subscription, $renewal_order); the old woocommerce_subscriptions_changed_failing_
+// payment_method_{gateway} name we listened on no longer reached us, so the
+// subscription kept charging the card that had failed.
+if (!has_action('woocommerce_subscription_failing_payment_method_updated_krepling', 'krepling_subscriptions_failing_payment_method_updated')) {
     add_action(
-        'woocommerce_subscriptions_changed_failing_payment_method_krepling',
-        'krepling_subscriptions_changed_failing_payment_method',
+        'woocommerce_subscription_failing_payment_method_updated_krepling',
+        'krepling_subscriptions_failing_payment_method_updated',
         10,
         2
     );

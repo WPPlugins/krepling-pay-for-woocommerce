@@ -443,4 +443,37 @@ body.admin-bar .kp-fullpage-screen {
   .kp-fullpage .kp-legacy-checkout__shell {
     padding: 20px;
   }
+
+  /* Drop the phone bottom-sheet height caps the drawer (max-height 95%) and the
+   * legacy modal (max-height 76vh) set below 767/760px. Here they cut the form
+   * card short, so the guest form overflowed the card and the pay foot sat in
+   * the middle of the form, over "Full Name" (KRPL-446). */
+  .kp-drawer.kp-fullpage,
+  .kp-fullpage .kp-legacy-checkout {
+    max-height: none;
+  }
+
+  /* On a phone the Pay foot (button + trust row, ~150px) would cover a third of
+   * the screen, and fields scrolled under the translucent bar can't be tapped
+   * (KRPL-446). Keep it in flow at the end of the form instead: it follows the
+   * card fields, which are the last thing the shopper fills in. */
+  .kp-fullpage-foot:not(:empty) {
+    position: static;
+    background: #ffffff;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    box-shadow: none;
+    padding: 8px 20px 20px;
+  }
+
+  /* Room below the form so the fixed Kora launcher (bottom-right, ~90px) never
+   * sits on top of the Pay button once the page is scrolled to the end. */
+  .kp-fullpage-shell {
+    padding-bottom: 120px;
+  }
 }
+
+/* Merchant logo beside the store name in the topbar. */
+.kp-fullpage-brand { display: inline-flex; align-items: center; gap: 10px; }
+.kp-fullpage-brand-logo { height: 32px; width: auto; max-width: 140px; object-fit: contain; border-radius: 6px; flex: none; }
+@media (max-width: 600px) { .kp-fullpage-brand-logo { height: 28px; } }

@@ -61,12 +61,13 @@ class WC_Krepling_Gateway extends WC_Payment_Gateway
             'merchant_id' => array(
                 'title'       => __('Merchant Id *', 'krepling-pay-for-woocommerce'),
                 'type'        => 'text',
-                'description' => __('This merchant id is required before use this payment method.', 'krepling-pay-for-woocommerce'),
+                'description' => __('Required. Copy it from your Krepling merchant portal (Connect).', 'krepling-pay-for-woocommerce'),
             ),
             'secret_id' => array(
                 'title'       => __('Secret Id *', 'krepling-pay-for-woocommerce'),
-                'type'        => 'text',
-                'description' => __('This secret id is required before use this payment method.', 'krepling-pay-for-woocommerce'),
+                // Never sent back to the browser once saved; see generate_krepling_secret_html().
+                'type'        => 'krepling_secret',
+                'description' => __('Required. The secret shown once when you create an API key in your Krepling merchant portal. It stays hidden after saving; leave this blank to keep the saved one.', 'krepling-pay-for-woocommerce'),
             ),
             'hide_Address' => array(
                 'title'   => __('Hide Address', 'krepling-pay-for-woocommerce'),
@@ -93,12 +94,13 @@ class WC_Krepling_Gateway extends WC_Payment_Gateway
                 'title'       => __('Checkout display', 'krepling-pay-for-woocommerce'),
                 'type'        => 'select',
                 'description' => __('How the Krepling Pay checkout appears to shoppers.', 'krepling-pay-for-woocommerce'),
-                'default'     => 'legacy',
+                'default'     => 'full_page',
                 'desc_tip'    => true,
                 'options'     => array(
-                    'legacy'    => __('Inline (default — existing behaviour)', 'krepling-pay-for-woocommerce'),
+                    'full_page' => __('Full-page checkout (default)', 'krepling-pay-for-woocommerce'),
                     'drawer'    => __('Slide-in drawer', 'krepling-pay-for-woocommerce'),
-                    'full_page' => __('Full-page checkout', 'krepling-pay-for-woocommerce'),
+                    'hosted'    => __('Krepling-hosted page', 'krepling-pay-for-woocommerce'),
+                    'legacy'    => __('Inline (classic layout)', 'krepling-pay-for-woocommerce'),
                 ),
             ),
             'order_received_page' => array(
@@ -166,12 +168,50 @@ class WC_Krepling_Gateway extends WC_Payment_Gateway
 
     public function validate_secret_id_field($key, $value)
     {
-        if (empty($value)) {
-            WC_Admin_Settings::add_error('The secret id is required.');
-            $value = '';
+        $value = trim((string) $value);
+        if ($value !== '') {
+            return $value;
         }
 
-        return $value;
+        // The field is rendered empty (the saved secret is never echoed), so blank means "keep it".
+        $saved = trim((string) $this->get_option('secret_id'));
+        if ($saved === '') {
+            WC_Admin_Settings::add_error(__('The Secret Id is required.', 'krepling-pay-for-woocommerce'));
+        }
+
+        return $saved;
+    }
+
+    /**
+     * Password-style input for the Secret Id that never puts the saved value in the page.
+     */
+    public function generate_krepling_secret_html($key, $data)
+    {
+        $field_key = $this->get_field_key($key);
+        $saved     = trim((string) $this->get_option($key));
+        $hint      = $saved !== ''
+            /* translators: %s: last four characters of the saved secret */
+            ? sprintf(__('Saved (ends in ••%s). Enter a new one to replace it.', 'krepling-pay-for-woocommerce'), substr($saved, -4))
+            : __('Paste your Secret Id', 'krepling-pay-for-woocommerce');
+
+        ob_start();
+        ?>
+        <tr valign="top">
+            <th scope="row" class="titledesc">
+                <label for="<?php echo esc_attr($field_key); ?>"><?php echo wp_kses_post($data['title']); ?></label>
+            </th>
+            <td class="forminp">
+                <fieldset>
+                    <legend class="screen-reader-text"><span><?php echo wp_kses_post($data['title']); ?></span></legend>
+                    <input class="input-text regular-input" type="password" autocomplete="new-password"
+                        name="<?php echo esc_attr($field_key); ?>" id="<?php echo esc_attr($field_key); ?>"
+                        value="" placeholder="<?php echo esc_attr($hint); ?>" />
+                    <?php echo $this->get_description_html($data); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
+                </fieldset>
+            </td>
+        </tr>
+        <?php
+        return ob_get_clean();
     }
 
     public function krepling_admin_style()
@@ -434,7 +474,36 @@ class WC_Krepling_Gateway extends WC_Payment_Gateway
             delete_option('woocommerce_krepling_logo');
         }
 
-        return parent::process_admin_options();
+        $previousMerchantId = (string) $this->get_option('merchant_id');
+        $previousSecretId   = (string) $this->get_option('secret_id');
+
+        $saved = parent::process_admin_options();
+
+        $merchantId = trim((string) $this->get_option('merchant_id'));
+        $secretId   = trim((string) $this->get_option('secret_id'));
+
+        if ($merchantId !== trim($previousMerchantId) || $secretId !== trim($previousSecretId)) {
+            if (function_exists('krepling_services_clear_cached_tokens')) {
+                krepling_services_clear_cached_tokens();
+            }
+        }
+
+        // Check the credentials now, so a wrong Merchant Id / Secret Id is reported
+        // here instead of as a broken checkout.
+        if ($this->get_option('enabled') === 'yes' && $merchantId !== '' && $secretId !== '' && function_exists('krepling_services_get_token')) {
+            $token = krepling_services_get_token(true);
+            if (is_wp_error($token) && class_exists('WC_Admin_Settings')) {
+                $data   = $token->get_error_data();
+                $status = is_array($data) && isset($data['status_code']) ? (int) $data['status_code'] : 0;
+                WC_Admin_Settings::add_error(
+                    $status === 401
+                        ? __('Krepling couldn\'t verify this Merchant Id and Secret Id. Check both values (from your Krepling merchant portal) and save again. Checkout card payments won\'t work until they are correct.', 'krepling-pay-for-woocommerce')
+                        : __('Krepling couldn\'t reach its services to check your Merchant Id and Secret Id. Your settings were saved; try saving again in a few minutes.', 'krepling-pay-for-woocommerce')
+                );
+            }
+        }
+
+        return $saved;
     }
 
     public function upload_krepling_logo()

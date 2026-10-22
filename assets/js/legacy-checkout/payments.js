@@ -91,10 +91,20 @@
       setText(elements.status, '');
     }
 
+    // The label is re-applied on every hosted-field state change (e.g. the blur when the
+    // shopper taps Pay). Rewriting it replaces the button's children mid-tap, and WebKit
+    // (Safari / iOS) then drops the click, so only touch it when the text really changes.
+    var currentSubmitButtonLabel = submitButtonDefaultLabel;
+
     function setSubmitButtonLabel(label) {
       if (!elements.submitButton) {
         return;
       }
+
+      if (label === currentSubmitButtonLabel) {
+        return;
+      }
+      currentSubmitButtonLabel = label;
 
       if (elements.submitButton.tagName === 'INPUT') {
         elements.submitButton.value = label;
@@ -780,6 +790,11 @@
         order_id: config.orderId || parseInt(checkout.pay_order_id || '0', 10) || 0
       });
 
+      // Checkout Builder gift nudge: the server keeps it on the order.
+      if ($('[data-kp-gift-checkbox]').filter(':checked').length) {
+        requestPayload.kp_order_is_gift = '1';
+      }
+
       // Carry the Krepling subscription selection (the hidden inputs the
       // subscription UI maintains) so the server can capture it on the order.
       // Only when the section is present (legacy checkout); harmless otherwise.
@@ -1169,7 +1184,7 @@
           var fieldValidity = hostedFields.getFieldValidity();
           var cardFieldDefs = [
             { key: 'cardNumber', selector: '#krepling-card-number', state: fieldValidity.cardNumber, label: 'Card number', emptyMsg: 'Enter the long number printed across the front of your card.', invalidMsg: 'This looks unfinished — enter the full card number printed on the front of your card.' },
-            { key: 'expiry', selector: '#krepling-expiry', state: fieldValidity.expiry, label: 'Card expiry', emptyMsg: 'Add the expiry date printed on your card, e.g. 09/27.', invalidMsg: 'Finish the expiry — both month and year are needed, e.g. 09/27.' },
+            { key: 'expiry', selector: '#krepling-expiry', state: fieldValidity.expiry, label: 'Card expiry', emptyMsg: 'Add the expiry date printed on your card, e.g. 09/27.', invalidMsg: 'Check the expiry date — enter a month and year that hasn’t passed, e.g. 09/27.' },
             { key: 'cvv', selector: '#krepling-cvv', state: fieldValidity.cvv, label: 'Security code', emptyMsg: 'Enter the security code from the signature strip on the back of your card.', invalidMsg: 'That security code looks unfinished — it should be 3 digits (4 for American Express).' },
             { key: 'cardholder', selector: '#card_holder_name', state: fieldValidity.cardholder, label: 'Cardholder name', emptyMsg: 'Enter the name exactly as it’s printed on the card.', invalidMsg: 'Enter the name exactly as it’s printed on the card.' }
           ];

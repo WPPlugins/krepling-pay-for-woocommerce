@@ -61,7 +61,8 @@ if (!function_exists('krepling_subscriptions_build_woo_context')) {
         if (function_exists('wcs_get_subscriptions_for_order')) {
             $subscriptions = wcs_get_subscriptions_for_order($order, ['order_type' => 'parent']);
             if (empty($subscriptions)) {
-                $subscriptions = wcs_get_subscriptions_for_order($order);
+                // Renewal / switch / resubscribe orders (the default only matches parents).
+                $subscriptions = wcs_get_subscriptions_for_order($order, ['order_type' => ['renewal', 'switch', 'resubscribe']]);
             }
 
             $firstSubscription = reset($subscriptions);

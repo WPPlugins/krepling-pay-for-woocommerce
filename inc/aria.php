@@ -63,6 +63,26 @@ function krepling_aria_get_catalog(WP_REST_Request $request) {
         'order'   => 'DESC',
     ]);
 
+    // Variable products (sizes, colours…) are listed per variation: each purchasable variation
+    // is a simple, concrete item ("Bone Broth Jar - Large") that the cart API adds by its id.
+    // Without this, Kora couldn't sell any variable product.
+    $variable_parents = wc_get_products([
+        'status'  => 'publish',
+        'type'    => 'variable',
+        'limit'   => 100,
+        'orderby' => 'popularity',
+        'order'   => 'DESC',
+    ]);
+    foreach ($variable_parents as $parent) {
+        if ($parent->get_catalog_visibility() === 'hidden') continue;
+        foreach ($parent->get_children() as $variation_id) {
+            $variation = wc_get_product($variation_id);
+            if ($variation && $variation->is_type('variation') && $variation->get_status() === 'publish') {
+                $products[] = $variation;
+            }
+        }
+    }
+
     $catalog = [];
     foreach ($products as $p) {
         // Skip if not purchasable (e.g. no price set)
@@ -75,20 +95,35 @@ function krepling_aria_get_catalog(WP_REST_Request $request) {
         $price = $p->get_price();
         if (!$price || (float) $price <= 0) continue;
 
-        // Skip if no SKU (AI needs a stable identifier)
-        if (!$p->get_sku()) continue;
+        // Any published product with a name and price is included; SKU,
+        // description and image fall back so stores set up with just a name and
+        // price still get a catalog.
+        if (!$p->is_type('variation') && $p->get_catalog_visibility() === 'hidden') continue;
 
-        // Skip if no description
-        $description = wp_strip_all_tags($p->get_short_description() ?: $p->get_description());
-        if (empty(trim($description))) continue;
+        $name = trim((string) $p->get_name());
+        if ($name === '') continue;
 
-        // Skip if no real product image (placeholder has no image_id)
+        $sku = (string) $p->get_sku();
+        if ($sku === '') {
+            $sku = (string) $p->get_id();
+        }
+
+        $description = trim(wp_strip_all_tags($p->get_short_description() ?: $p->get_description()));
+        if ($description === '' && $p->is_type('variation')) {
+            $parent_product = wc_get_product($p->get_parent_id());
+            $description = $parent_product ? trim(wp_strip_all_tags($parent_product->get_short_description() ?: $parent_product->get_description())) : '';
+        }
+        if ($description === '') {
+            $description = $name;
+        }
+
         $thumb_id  = $p->get_image_id();
-        if (!$thumb_id) continue;
-        $thumb_src = wp_get_attachment_url($thumb_id);
-        if (!$thumb_src || strpos($thumb_src, 'woocommerce-placeholder') !== false) continue;
+        $thumb_src = $thumb_id ? (string) wp_get_attachment_url($thumb_id) : '';
+        if ($thumb_src === '' && function_exists('wc_placeholder_img_src')) {
+            $thumb_src = (string) wc_placeholder_img_src();
+        }
 
-        $categories = wp_get_post_terms($p->get_id(), 'product_cat', ['fields' => 'names']);
+        $categories = wp_get_post_terms($p->is_type('variation') ? $p->get_parent_id() : $p->get_id(), 'product_cat', ['fields' => 'names']);
 
         $catalog[] = [
             'id'          => $p->get_id(),
@@ -96,7 +131,7 @@ function krepling_aria_get_catalog(WP_REST_Request $request) {
             'description' => $description,
             'price'       => $price,
             'price_html'  => strip_tags($p->get_price_html()),
-            'sku'         => $p->get_sku(),
+            'sku'         => $sku,
             'weight'      => $p->get_weight(),
             'image'       => $thumb_src,
             'stock'       => $p->get_stock_status(),

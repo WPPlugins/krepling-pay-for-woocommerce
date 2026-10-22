@@ -1,17 +1,36 @@
 <?php
 if (!defined('ABSPATH')) exit;
 
-function krepling_enqueue_aria_widget() {
-    // Only load the voice widget on checkout and cart pages. Loading it
-    // globally causes unnecessary asset weight and extends Kora's reach to
-    // pages where it has no business intercepting user interactions.
-    $scope = function_exists('is_checkout') && function_exists('is_cart')
-        ? (is_checkout() || is_cart())
-        : false;
-    if (!$scope) return;
+/**
+ * Kora voice relay URL. A relay token only works on the relay that issued it, so
+ * the URL the gateway sent with the token (last Kora publish) wins; a
+ * KREPLING_ARIA_RELAY_URL constant in wp-config is only a fallback for older
+ * settings, then production.
+ */
+function krepling_aria_relay_url($settings = null) {
+    $settings = is_array($settings) ? $settings : get_option('woocommerce_krepling_settings', []);
+    if (!empty($settings['aria_relay_url_v2'])) {
+        return (string) $settings['aria_relay_url_v2'];
+    }
+    if (defined('KREPLING_ARIA_RELAY_URL') && KREPLING_ARIA_RELAY_URL) {
+        return (string) KREPLING_ARIA_RELAY_URL;
+    }
+    return 'wss://voice.krepling.com';
+}
 
+function krepling_enqueue_aria_widget() {
     $settings = get_option('woocommerce_krepling_settings', []);
     if (($settings['aria_enabled'] ?? 'no') !== 'yes') return;
+
+    $scope_setting = $settings['aria_scope'] ?? 'checkout';
+    // The portal's Kora screen saves 'store' (Every page), 'shopping' (Cart & checkout)
+    // or 'checkout' (Checkout only). 'cart' is the older name for 'shopping'.
+    $on_page = match ($scope_setting) {
+        'store'              => true,
+        'shopping', 'cart'   => (function_exists('is_cart') && is_cart()) || (function_exists('is_checkout') && is_checkout()),
+        default              => function_exists('is_checkout') && is_checkout(),
+    };
+    if (!$on_page) return;
     $token = $settings['aria_token'] ?? '';
     if (!$token) return;
 
@@ -21,9 +40,9 @@ function krepling_enqueue_aria_widget() {
         'v2-shop2' => 'aria-v2-shop2.js',
         default    => 'aria.js',
     };
-    $relay_url = (in_array($version, ['v2', 'v2-shop2']) && !empty($settings['aria_relay_url_v2']))
-        ? $settings['aria_relay_url_v2']
-        : ($settings['aria_relay_url'] ?? 'wss://voice.staging.krepling.com');
+    $relay_url = in_array($version, ['v2', 'v2-shop2'], true)
+        ? krepling_aria_relay_url($settings)
+        : ($settings['aria_relay_url'] ?? krepling_aria_relay_url($settings));
 
     wp_enqueue_script(
         'krepling-aria',
@@ -47,6 +66,8 @@ function krepling_enqueue_aria_widget() {
         'storeName'       => esc_js(wp_strip_all_tags(get_bloginfo('name'))),
         'storeUrl'        => home_url(),
         'accentColor'     => sanitize_hex_color($settings['plugin-btn-color'] ?? '') ?: '',
+        'greeting'        => sanitize_text_field((string) ($settings['aria_greeting'] ?? '')),
+        'disableAutoOpen' => function_exists('is_checkout') && is_checkout(),
     ]);
 }
 add_action('wp_enqueue_scripts', 'krepling_enqueue_aria_widget', 20);

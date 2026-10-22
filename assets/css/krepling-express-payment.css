@@ -60,6 +60,30 @@
   outline: none;
 }
 
+/* Themes style every <button> (e.g. Astra paints it with the brand colour); the overlay must stay
+   invisible so Apple's own button shows through. */
+.krepling-apple-pay .krepling-apple-pay__trigger,
+.krepling-apple-pay .krepling-apple-pay__trigger:hover,
+.krepling-apple-pay .krepling-apple-pay__trigger:focus,
+.krepling-apple-pay .krepling-apple-pay__trigger:active {
+  background: transparent !important;
+  background-image: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  color: transparent !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  min-height: 0 !important;
+  border-radius: inherit;
+  text-shadow: none !important;
+}
+
+/* Keyboard users still need to see where focus is. */
+.krepling-apple-pay .krepling-apple-pay__trigger:focus-visible {
+  outline: 2px solid #1a73e8 !important;
+  outline-offset: 2px;
+}
+
 .krepling-apple-pay__fallback {
   width: 100%;
 }

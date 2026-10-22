@@ -18,6 +18,7 @@
     var isCheckoutPage = window.location.pathname.indexOf('/checkout') !== -1 &&
                          window.location.pathname.indexOf('/order-received') === -1;
     var isCartPage = window.location.pathname.indexOf('/cart') !== -1;
+    var disableAutoOpen = !!(window.kreplingAria && window.kreplingAria.disableAutoOpen);
 
     // ── State ──────────────────────────────────────────────────────────────────
     var panelOpen      = false;
@@ -255,7 +256,7 @@
         if (transcripts.length === 0) {
             var g = document.createElement('p');
             g.className   = 'kora-chat__greeting';
-            g.textContent = "Hi, I'm Kora. How can I help you today?";
+            g.textContent = (cfg && cfg.greeting) || "Hi, I'm Kora. How can I help you today?";
             chatEl.appendChild(g);
         } else {
             transcripts.forEach(function (t) {
@@ -467,6 +468,22 @@
                     encodeURIComponent(paymentUrl);
         qrImg.src = qrSrc;
         qrOverlay.classList.add('show');
+        sendCartSnapshot(args.uuid);
+    }
+
+    // The QR opens this store's checkout on another device with the cart rebuilt from the relay.
+    // Kora only knows what it added itself, so send the real WooCommerce cart (ids + quantities;
+    // WooCommerce prices it again on the other device).
+    function sendCartSnapshot(uuid) {
+        if (!uuid) return;
+        fetch('/wp-json/wc/store/v1/cart', { credentials: 'include' })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (cart) {
+                if (!cart || !Array.isArray(cart.items) || !ws || ws.readyState !== WebSocket.OPEN) return;
+                var items = cart.items.map(function (item) { return { product_id: item.id, qty: item.quantity }; });
+                if (items.length) ws.send(JSON.stringify({ type: 'cart_snapshot', uuid: uuid, items: items }));
+            })
+            .catch(function () {});
     }
 
     function handlePaymentConfirmed(args) {
@@ -922,14 +939,14 @@
         else renderTranscripts();
     } else if (loadTranscript()) {
         // Transcript exists but no live session cookie — show history, connect fresh
-        openPanel();
+        if (!disableAutoOpen) openPanel();
         renderTranscripts();
         if (isCheckoutPage) {
             initCheckoutConnect();
         } else {
             setTimeout(function () { connect(false); }, 200);
         }
-    } else if (isCheckoutPage) {
+    } else if (isCheckoutPage && !disableAutoOpen) {
         // On checkout with no prior session — auto-open and connect so Kora offers QR
         openPanel();
         renderTranscripts();

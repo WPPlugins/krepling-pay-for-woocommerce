@@ -313,6 +313,13 @@ if (!function_exists('krepling_is_apple_pay_merchant_validation_ready')) {
             return false;
         }
 
+        // Krepling's Apple Pay backend said it has no merchant ID/certificate
+        // (see krepling_request_apple_pay_merchant_session): hide the button for
+        // a while instead of showing one that can only fail (KRPL-445).
+        if (get_transient('krepling_apple_pay_backend_unconfigured')) {
+            return false;
+        }
+
         return krepling_services_get_base() !== '';
     }
 }

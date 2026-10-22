@@ -28,16 +28,18 @@ if (!function_exists('krepling_services_get_gateway_settings')) {
 }
 
 if (!function_exists('krepling_services_token_cache_key')) {
-    function krepling_services_token_cache_key($merchant_id)
+    function krepling_services_token_cache_key($merchant_id, $secret_id = '')
     {
-        return 'krepling_service_token_' . md5((string) $merchant_id);
+        // Keyed on the secret too, so a changed or revoked Secret Id stops using
+        // a token issued for the old one.
+        return 'krepling_service_token_' . md5((string) $merchant_id . '|' . hash('sha256', (string) $secret_id));
     }
 }
 
 if (!function_exists('krepling_services_public_maps_token_cache_key')) {
-    function krepling_services_public_maps_token_cache_key($merchant_id)
+    function krepling_services_public_maps_token_cache_key($merchant_id, $secret_id = '')
     {
-        return 'krepling_public_maps_token_' . md5((string) $merchant_id);
+        return 'krepling_public_maps_token_' . md5((string) $merchant_id . '|' . hash('sha256', (string) $secret_id));
     }
 }
 
@@ -53,7 +55,7 @@ if (!function_exists('krepling_services_get_token')) {
             return new WP_Error('krepling_missing_credentials', 'Merchant ID or Secret ID is missing.');
         }
 
-        $cache_key = krepling_services_token_cache_key($merchant_id);
+        $cache_key = krepling_services_token_cache_key($merchant_id, $secret_id);
 
         if (!$force_refresh) {
             $cached = get_transient($cache_key);
@@ -143,7 +145,7 @@ if (!function_exists('krepling_services_get_public_maps_token')) {
             return new WP_Error('krepling_missing_merchant_id', 'Merchant ID is missing.');
         }
 
-        $cache_key = krepling_services_public_maps_token_cache_key($merchant_id);
+        $cache_key = krepling_services_public_maps_token_cache_key($merchant_id, isset($settings['secret_id']) ? trim((string) $settings['secret_id']) : '');
 
         if (!$force_refresh) {
             $cached = get_transient($cache_key);
@@ -321,5 +323,22 @@ if (!function_exists('krepling_services_json_request')) {
         }
 
         return $response;
+    }
+}
+
+if (!function_exists('krepling_services_clear_cached_tokens')) {
+    /**
+     * Drop every cached Krepling services token (service + public maps).
+     */
+    function krepling_services_clear_cached_tokens()
+    {
+        global $wpdb;
+
+        $wpdb->query(
+            "DELETE FROM {$wpdb->options} WHERE option_name LIKE '\\_transient\\_krepling\\_service\\_token\\_%'"
+            . " OR option_name LIKE '\\_transient\\_timeout\\_krepling\\_service\\_token\\_%'"
+            . " OR option_name LIKE '\\_transient\\_krepling\\_public\\_maps\\_token\\_%'"
+            . " OR option_name LIKE '\\_transient\\_timeout\\_krepling\\_public\\_maps\\_token\\_%'"
+        );
     }
 }

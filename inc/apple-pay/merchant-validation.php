@@ -85,6 +85,15 @@ if (!function_exists('krepling_request_apple_pay_merchant_session')) {
         }
 
         if ($status_code >= 400) {
+            // krepling-services answers 500 "APPLE_PAY_… is not configured" when the
+            // platform's Apple Pay merchant identity isn't set up for this
+            // environment. Remember that so the button stays hidden (an hour,
+            // then it is tried again) rather than failing for every shopper.
+            $detail = is_array($decoded) && isset($decoded['detail']) && is_string($decoded['detail']) ? $decoded['detail'] : '';
+            if ($status_code >= 500 && preg_match('/^APPLE_PAY_[A-Z0-9_]+ (is not configured|does not point to a readable file)/', $detail)) {
+                set_transient('krepling_apple_pay_backend_unconfigured', $detail, HOUR_IN_SECONDS);
+            }
+
             return new WP_Error(
                 'krepling_apple_pay_session_failed',
                 krepling_extract_service_error_message(

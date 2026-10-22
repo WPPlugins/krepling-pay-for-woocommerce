@@ -78,17 +78,30 @@ function krepling_public_service_token_endpoint(WP_REST_Request $request)
 
 function krepling_hosted_fields_auth_endpoint(WP_REST_Request $request)
 {
-    $token = krepling_services_get_token(false);
+    // Krepling services issues a short-lived card-tokenize token for this
+    // merchant; the store authenticates with its own Merchant Id / Secret Id and
+    // never holds the gateway's signing key.
+    $response = krepling_services_json_request('POST', '/auth/hosted-fields-token', array(), true);
 
-    if (is_wp_error($token)) {
+    if (is_wp_error($response)) {
         return new WP_REST_Response(array(
-            'status'     => 502,
-            'message'    => $token->get_error_message(),
-            'error_data' => $token->get_error_data(),
+            'status'  => 502,
+            'message' => $response->get_error_message(),
+        ), 502);
+    }
+
+    $status = (int) wp_remote_retrieve_response_code($response);
+    $body   = json_decode((string) wp_remote_retrieve_body($response), true);
+    $authorization = is_array($body) && isset($body['authorization']) ? (string) $body['authorization'] : '';
+
+    if ($status !== 200 || $authorization === '') {
+        return new WP_REST_Response(array(
+            'status'  => 502,
+            'message' => 'Unable to start secure card entry.',
         ), 502);
     }
 
     return new WP_REST_Response(array(
-        'authorization' => 'Bearer ' . (string) $token,
+        'authorization' => $authorization,
     ), 200);
 }

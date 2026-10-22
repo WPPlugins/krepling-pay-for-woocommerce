@@ -35,11 +35,11 @@ if (!defined('KREPLING_DEBUG_API_LOGS')) {
 }
 
 if (!defined('KREPLING_GATEWAY_API_BASE')) {
-    define('KREPLING_GATEWAY_API_BASE', krepling_config_env_string('KREPLING_GATEWAY_API_BASE', 'https://krepling-gateway.xiyx.ai'));
+    define('KREPLING_GATEWAY_API_BASE', krepling_config_env_string('KREPLING_GATEWAY_API_BASE', 'https://krepling-gateway.krepling.com'));
 }
 
 if (!defined('KREPLING_STAGING_GATEWAY_API_BASE')) {
-    define('KREPLING_STAGING_GATEWAY_API_BASE', krepling_config_env_string('KREPLING_STAGING_GATEWAY_API_BASE', 'https://krepling-gateway.staging.krepling.com'));
+    define('KREPLING_STAGING_GATEWAY_API_BASE', krepling_config_env_string('KREPLING_STAGING_GATEWAY_API_BASE', ''));
 }
 
 if (!defined('KREPLING_IP_ADDRESS_API')) {
@@ -57,7 +57,15 @@ if (!defined('KREPLING_GA_CONSENT_DEFAULT')) {
 }
 
 if (!defined('KREPLING_SERVICES_BASE')) {
-    define('KREPLING_SERVICES_BASE', krepling_config_env_string('KREPLING_SERVICES_BASE', 'https://services.staging.krepling.com'));
+    define('KREPLING_SERVICES_BASE', krepling_config_env_string('KREPLING_SERVICES_BASE', 'https://services.krepling.com'));
+}
+
+if (!defined('KREPLING_CHECKOUT_TOKENIZE_URL')) {
+    define('KREPLING_CHECKOUT_TOKENIZE_URL', krepling_config_env_string('KREPLING_CHECKOUT_TOKENIZE_URL', 'https://pci.krepling.com/api/checkout/payment-method/tokenize/'));
+}
+
+if (!defined('KREPLING_HOSTED_FIELDS_IFRAME_ORIGIN')) {
+    define('KREPLING_HOSTED_FIELDS_IFRAME_ORIGIN', krepling_config_env_string('KREPLING_HOSTED_FIELDS_IFRAME_ORIGIN', 'https://hosted-fields.krepling.com'));
 }
 
 // TODO: Move these Exchange Rate API configurations to Krepling BackendAPI

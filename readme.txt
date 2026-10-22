@@ -4,7 +4,7 @@ Tags: payments, checkout, woocommerce, subscriptions, wallet
 Requires at least: 6.5
 Tested up to: 7.0
 Requires PHP: 8.0
-Stable tag: 1.2.0
+Stable tag: 1.3.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 Requires WooCommerce: 8.2
@@ -31,7 +31,7 @@ Krepling Pay is designed for platforms that require more than just payment colle
 
 This plugin relies on external services to provide checkout, login, wallet, address lookup, and payment-related functionality.
 
-= Krepling Pay APIs (https://api.krepling.com and https://services.krepling.com) =
+= Krepling Pay APIs (https://services.krepling.com, https://krepling-gateway.krepling.com, https://pci.krepling.com and https://hosted-fields.krepling.com) =
 
 What the service is used for:
 * Embedded checkout and account functionality
@@ -174,6 +174,15 @@ Deactivate and delete the plugin from the WordPress Plugins page.
 
 == Changelog ==
 
+= 1.3.0 =
+
+* Connects to Krepling's production services by default
+* Card fields load from Krepling's hosted card fields service and are tokenized by Krepling's secure payment service
+* Saved cards and subscription renewals: renewals charge the subscription's current card; failed renewals mark the order Failed and the subscription On hold
+* WooCommerce block checkout support and full-page checkout fixes
+* Cart is emptied after a successful payment
+* American Express card numbers are accepted in every checkout layout
+
 = 1.2.0 =
 
 * Added drawer (slide-in) and full-page checkout experiences
@@ -192,6 +201,9 @@ Deactivate and delete the plugin from the WordPress Plugins page.
 * Initial release
 
 == Upgrade Notice ==
+
+= 1.3.0 =
+Connects to Krepling's production services, adds saved-card and subscription renewal fixes, and supports WooCommerce block checkout.
 
 = 1.2.0 =
 Adds drawer and full-page checkout experiences, checkout builder, subscription plans, voice AI assistant, and a branded order confirmation page.

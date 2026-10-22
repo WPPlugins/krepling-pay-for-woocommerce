@@ -102,8 +102,14 @@ function krepling_normalize_gateway_plan_item($plan)
         : (isset($plan['price']) ? (int) round(((float) $plan['price']) * 100) : 0);
     $discountRule = isset($plan['discount_rule']) ? max(0, (int) $plan['discount_rule']) : 0;
     $intervalCountRaw = isset($plan['interval_count']) ? absint($plan['interval_count']) : 0;
-    $intervalKey = krepling_plan_interval_key($billingInterval, $customFrequencyNumber, $customFrequencyUnit);
-    $intervalCount = krepling_plan_effective_interval_count($intervalCountRaw, $customFrequencyNumber);
+    // Describe the plan exactly as the gateway bills it: one charge every
+    // interval_count x billing_interval (0 counts as 1), payment_count charges in total
+    // when set. The gateway ignores custom_frequency_*, so checkout must too.
+    $intervalKey = krepling_plan_interval_key($billingInterval);
+    $intervalCount = max(1, $intervalCountRaw);
+    $paymentCount = isset($plan['payment_count']) ? absint($plan['payment_count']) : 0;
+    $customFrequencyNumber = 0;
+    $customFrequencyUnit = '';
     $comparisonPriceMinor = 0;
     $conversionNudgeRaw = isset($plan['conversion_nudge'])
         ? sanitize_text_field((string) $plan['conversion_nudge'])
@@ -122,7 +128,9 @@ function krepling_normalize_gateway_plan_item($plan)
         'currency'               => isset($plan['currency']) ? sanitize_text_field((string) $plan['currency']) : '',
         'status'                 => isset($plan['status']) ? sanitize_key((string) $plan['status']) : '',
         'billing_interval'       => $billingInterval,
-        'interval_count'         => $intervalCountRaw,
+        'interval_count'         => $intervalCount,
+        'payment_count'          => $paymentCount,
+        'trial_days'             => isset($plan['trial_days']) ? absint($plan['trial_days']) : 0,
         'custom_frequency_number'=> $customFrequencyNumber,
         'custom_frequency_unit'  => $customFrequencyUnit,
         'interval_unit'          => $intervalKey,
@@ -273,5 +281,77 @@ function krepling_store_subscription_selection_on_order($order, array $selection
     $note .= '. (Recurring subscription create not yet wired — selection stored for follow-up.)';
 
     $order->add_order_note($note);
+    $order->save();
+}
+
+/**
+ * The merchant's active plan with this id, as the gateway reports it (normalized), or null.
+ * Checkout must price a subscription from this, never from values the browser posts.
+ */
+function krepling_trusted_subscription_plan($planId)
+{
+    $planId = sanitize_text_field((string) $planId);
+    if ($planId === '' || !function_exists('krepling_services_json_request')) {
+        return null;
+    }
+
+    $response = krepling_services_json_request('POST', '/subscriptions/plans/active', array(), true);
+    if (is_wp_error($response)) {
+        return null;
+    }
+    $statusCode = (int) wp_remote_retrieve_response_code($response);
+    $decoded = json_decode(wp_remote_retrieve_body($response), true);
+    if ($statusCode < 200 || $statusCode >= 300 || !is_array($decoded)) {
+        return null;
+    }
+
+    foreach (krepling_extract_gateway_plan_items($decoded) as $plan) {
+        if (is_array($plan) && isset($plan['id']) && (string) $plan['id'] === $planId) {
+            return $plan;
+        }
+    }
+
+    return null;
+}
+
+/**
+ * Apply a plan's subscribe-and-save percentage to the order as a negative fee, so the
+ * order total, the first charge and every renewal equal the price checkout showed
+ * (cart total less the discount, rounded to the cent like the checkout display).
+ * Idempotent: an order only ever gets one subscription discount line.
+ */
+function krepling_apply_subscription_discount_to_order(WC_Order $order, array $plan)
+{
+    $discountRule = isset($plan['discount_rule']) ? (int) $plan['discount_rule'] : 0;
+    if ($discountRule <= 0 || $discountRule >= 100 || $order->get_meta('_krepling_subscription_discount_applied')) {
+        return;
+    }
+
+    $decimals = function_exists('wc_get_price_decimals') ? (int) wc_get_price_decimals() : 2;
+    $factor = pow(10, $decimals);
+    $totalMinor = (int) round((float) $order->get_total() * $factor);
+    if ($totalMinor <= 0) {
+        return;
+    }
+    $discountedMinor = (int) round($totalMinor * (100 - $discountRule) / 100);
+    $discountMinor = $totalMinor - $discountedMinor;
+    if ($discountMinor <= 0) {
+        return;
+    }
+
+    $fee = new WC_Order_Item_Fee();
+    $fee->set_name(sprintf(
+        /* translators: %d: subscription discount percentage */
+        __('Subscribe & save (%d%%)', 'krepling-pay-for-woocommerce'),
+        $discountRule
+    ));
+    $fee->set_amount((string) (-$discountMinor / $factor));
+    $fee->set_total((string) (-$discountMinor / $factor));
+    $fee->set_tax_status('none');
+    $order->add_item($fee);
+    // Keep the taxes already calculated on the cart; the discount is applied to the final total.
+    $order->calculate_totals(false);
+    $order->update_meta_data('_krepling_subscription_discount_applied', $discountRule);
+    $order->update_meta_data('_krepling_subscription_plan_discount_rule', $discountRule);
     $order->save();
 }

@@ -34,6 +34,14 @@ if (!function_exists('krepling_legacy_checkout_subscription_payment')) {
             ];
         };
 
+        // A retry after a dropped connection must not start (and charge) a second subscription.
+        if (function_exists('krepling_already_paid_response')) {
+            $alreadyPaid = krepling_already_paid_response($order);
+            if ($alreadyPaid !== null) {
+                return $buildResponse($alreadyPaid);
+            }
+        }
+
         // Resolve the kpm_ subscription payment-method token already obtained at tokenize.
         $paymentMethodId = '';
         foreach (['paymentMethodId', 'payment_method_id'] as $key) {
@@ -81,6 +89,20 @@ if (!function_exists('krepling_legacy_checkout_subscription_payment')) {
                 'result_type' => 'subscription_missing_plan',
             ]);
         }
+
+        // Price the subscription from the plan as the gateway reports it (not from posted
+        // values) and apply its subscribe-and-save discount to the order before charging.
+        $trustedPlan = function_exists('krepling_trusted_subscription_plan')
+            ? krepling_trusted_subscription_plan($planId)
+            : null;
+        if (!is_array($trustedPlan)) {
+            return $buildResponse([
+                'status' => 422,
+                'message' => 'Unable to start the subscription: the selected plan is no longer available. Please choose another plan.',
+                'result_type' => 'subscription_plan_unavailable',
+            ]);
+        }
+        krepling_apply_subscription_discount_to_order($order, $trustedPlan);
 
         // Recurring amount = the FINAL (already discounted) cart total, in minor units.
         // This is charged now (cycle 1) and on every renewal.

@@ -9,9 +9,6 @@ if (!function_exists('krepling_wc_block_debug_enabled')) {
             return krepling_debug_enabled();
         }
 
-        $wpDebugEnabled = defined('WP_DEBUG') && WP_DEBUG;
-        $wpDebugLogEnabled = defined('WP_DEBUG_LOG') && WP_DEBUG_LOG;
-
         if (defined('KREPLING_DEBUG_API_LOGS') && KREPLING_DEBUG_API_LOGS) {
             return true;
         }
@@ -21,7 +18,7 @@ if (!function_exists('krepling_wc_block_debug_enabled')) {
             ? in_array(strtolower(trim((string) $value)), ['1', 'true', 'yes', 'on'], true)
             : false;
 
-        return $envEnabled || ($wpDebugEnabled && $wpDebugLogEnabled);
+        return $envEnabled;
     }
 }
 
@@ -1575,6 +1572,12 @@ if (!function_exists('krepling_wc_block_payment')) {
                 'provider_response_code' => isset($args['provider_response_code']) ? sanitize_text_field((string) $args['provider_response_code']) : '',
             ];
         };
+        // A retry after a dropped connection must not charge the same cart twice.
+        $alreadyPaid = krepling_already_paid_response($order);
+        if ($alreadyPaid !== null) {
+            return $buildResponse($alreadyPaid);
+        }
+
         $sanitizeMessage = static function ($message, $fallback = 'Payment failed') {
             $message = is_scalar($message) ? trim(wp_strip_all_tags((string) $message)) : '';
             return $message !== '' ? $message : $fallback;
@@ -2364,6 +2367,15 @@ if (!function_exists('krepling_wc_block_payment')) {
 
                 $addInternalNote($paymentConfirmationNote);
                 $order->save();
+
+                // Empty the shopper's cart now that the order is paid. WooCommerce's own
+                // clear on the order-received page skips it (the order has no WooCommerce
+                // cart hash), and the checkout page's fallback keeps a logged-in shopper's
+                // saved cart, which WooCommerce then reloads, so their cart came back.
+                // empty_cart() with its default also deletes that saved cart.
+                if (function_exists('WC') && WC()->cart && (!is_admin() || wp_doing_ajax())) {
+                    WC()->cart->empty_cart();
+                }
             } catch (Throwable $throwable) {
                 $persistResultState(
                     'finalization_warning',
@@ -2420,6 +2432,12 @@ if (!function_exists('krepling_wc_block_payment')) {
                 $retryable = false;
             }
 
+            // The gateway reports processor declines as a 400 ("… authorisation was
+            // declined.") without a payment status.
+            if ($paymentStatus === 'declined' || stripos((string) wp_json_encode($decodedResponse), 'declined') !== false) {
+                $customerMessage = 'Your card was declined. Please try a different card or contact your bank.';
+            }
+
             $persistResultState(
                 $resultType,
                 $customerMessage,
@@ -2468,12 +2486,14 @@ if (!function_exists('krepling_wc_block_payment')) {
                     : ($responseCode ?: 500)),
             'message' => $apiSucceeded
                 ? $sanitizeMessage($remoteSummary['message'] ?? '', 'Payment Successful')
-                : $sanitizeMessage(
+                : ('declined' === strtolower((string) ($remoteSummary['payment_status'] ?? '')) || stripos((string) wp_json_encode($decodedResponse), 'declined') !== false
+                    ? 'Your card was declined. Please try a different card or contact your bank.'
+                    : $sanitizeMessage(
                     is_array($decodedResponse) ? ($remoteSummary['message'] ?? '') : '',
                     $responseCode >= 500
                         ? 'Krepling payment service is temporarily unavailable. Please try again.'
                         : 'Payment failed. Please try again.'
-                ),
+                )),
             'card_details_status' => 1,
             'thankyou_url' => $apiSucceeded ? $order->get_checkout_order_received_url() : null,
             'result_type' => sanitize_key((string) $order->get_meta('_krepling_wc_block_last_result_type', true)),
@@ -2641,3 +2661,110 @@ if (!has_action('woocommerce_store_api_checkout_update_order_from_request', 'kre
 krepling_wc_block_debug_log('wcBlockPayment bootstrap', [
     'hook_registered' => has_action('woocommerce_rest_checkout_process_payment_with_context', 'krepling_wc_block_process_payment_with_context') !== false,
 ]);
+
+if (!function_exists('krepling_order_purchase_signature')) {
+    /**
+     * Items, quantities, total, currency and billing email: what makes two orders "the same cart".
+     */
+    function krepling_order_purchase_signature(WC_Order $order)
+    {
+        $items = [];
+        foreach ($order->get_items() as $item) {
+            if (!($item instanceof WC_Order_Item_Product)) {
+                continue;
+            }
+            $items[] = (int) $item->get_product_id() . ':' . (int) $item->get_variation_id() . ':' . (float) $item->get_quantity();
+        }
+        sort($items);
+
+        return implode('|', [
+            // One-time vs subscribe (and which plan) are different purchases of the same cart.
+            (string) $order->get_meta('_krepling_checkout_mode'),
+            (string) $order->get_meta('_krepling_subscription_plan_id'),
+            strtolower(trim((string) $order->get_billing_email())),
+            strtoupper((string) $order->get_currency()),
+            wc_format_decimal((string) $order->get_total(), 2),
+            implode(',', $items),
+        ]);
+    }
+}
+
+if (!function_exists('krepling_find_recently_paid_duplicate_order')) {
+    /**
+     * A paid Krepling order for the same cart (same email, items, quantities and total)
+     * created in the last 10 minutes, or null. Used to stop a retry from charging twice.
+     */
+    function krepling_find_recently_paid_duplicate_order(WC_Order $order)
+    {
+        $email = trim((string) $order->get_billing_email());
+        if ($email === '' || (float) $order->get_total() <= 0 || !function_exists('wc_get_orders')) {
+            return null;
+        }
+
+        $candidates = wc_get_orders([
+            'billing_email' => $email,
+            'payment_method' => 'krepling',
+            'status' => ['processing', 'completed', 'on-hold'],
+            'date_created' => '>' . (time() - 10 * MINUTE_IN_SECONDS),
+            'exclude' => [$order->get_id()],
+            'limit' => 10,
+            'orderby' => 'date',
+            'order' => 'DESC',
+        ]);
+
+        $signature = krepling_order_purchase_signature($order);
+        foreach ($candidates as $candidate) {
+            if (
+                $candidate instanceof WC_Order &&
+                $candidate->is_paid() &&
+                krepling_order_purchase_signature($candidate) === $signature
+            ) {
+                return $candidate;
+            }
+        }
+
+        return null;
+    }
+}
+
+if (!function_exists('krepling_already_paid_response')) {
+    /**
+     * If this cart was already paid a moment ago (see krepling_find_recently_paid_duplicate_order),
+     * cancel $order without charging, empty the cart and return a success response that sends
+     * the shopper to the paid order. Otherwise null: carry on and charge.
+     */
+    function krepling_already_paid_response(WC_Order $order)
+    {
+        $paidOrder = krepling_find_recently_paid_duplicate_order($order);
+        if (!($paidOrder instanceof WC_Order)) {
+            return null;
+        }
+
+        $order->update_status(
+            'cancelled',
+            sprintf(
+                /* translators: %d: order number that was already paid */
+                __('Not charged: the same cart was already paid as order #%d a moment ago.', 'krepling-pay-for-woocommerce'),
+                $paidOrder->get_id()
+            )
+        );
+        if (function_exists('WC') && WC()->cart) {
+            WC()->cart->empty_cart();
+        }
+        if (function_exists('krepling_wc_block_debug_log')) {
+            krepling_wc_block_debug_log('payment duplicate_already_paid', [
+                'order_id' => $order->get_id(),
+                'paid_order_id' => $paidOrder->get_id(),
+            ]);
+        }
+
+        return [
+            'status' => 1,
+            'message' => 'This order was already paid.',
+            'card_details_status' => 1,
+            'thankyou_url' => $paidOrder->get_checkout_order_received_url(),
+            'result_type' => 'duplicate_already_paid',
+            'payment_status' => 'succeeded',
+        ];
+    }
+}

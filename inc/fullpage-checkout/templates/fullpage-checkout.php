@@ -20,13 +20,23 @@ defined('ABSPATH') || exit;
 $kp_fp_merchant = function_exists('krepling_get_apple_pay_display_name')
     ? krepling_get_apple_pay_display_name()
     : get_bloginfo('name');
+// Merchant logo from Checkout Builder (or the plugin settings upload); same source as the
+// legacy checkout's branding. Empty → the topbar shows the store name only.
+$kp_fp_logo = (string) get_option('woocommerce_krepling_logo', '');
 
 // Flag the render so payment-shell.php emits the drawer-only Apple Pay express
 // block (the classic checkout's own express surfaces are not rendered here, since
 // this template replaces them) and any other drawer-render-gated markup.
-$GLOBALS['krepling_drawer_render'] = true;
-$kp_fp_markup = function_exists('krepling_get_payment_markup') ? krepling_get_payment_markup() : '';
-unset($GLOBALS['krepling_drawer_render']);
+// Subscription carts render the WooCommerce checkout form itself (standard variant,
+// KRPL-454); everything else renders the self-contained Krepling form.
+$kp_fp_standard = function_exists('krepling_fullpage_checkout_is_standard_variant')
+    && krepling_fullpage_checkout_is_standard_variant();
+$kp_fp_markup = '';
+if (!$kp_fp_standard) {
+    $GLOBALS['krepling_drawer_render'] = true;
+    $kp_fp_markup = function_exists('krepling_get_payment_markup') ? krepling_get_payment_markup() : '';
+    unset($GLOBALS['krepling_drawer_render']);
+}
 
 ?><!DOCTYPE html>
 <html <?php language_attributes(); ?>>
@@ -35,14 +45,17 @@ unset($GLOBALS['krepling_drawer_render']);
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <?php wp_head(); ?>
 </head>
-<body <?php body_class('kp-fullpage-body'); ?>>
+<body <?php body_class($kp_fp_standard ? 'kp-fullpage-body kp-fullpage-standard' : 'kp-fullpage-body'); ?>>
 <?php wp_body_open(); ?>
 
 <div class="kp-fullpage-screen">
     <header class="kp-fullpage-topbar">
         <div class="kp-fullpage-topbar-inner">
-            <span class="kp-fullpage-brand">
-                <?php echo esc_html($kp_fp_merchant); ?>
+            <span class="kp-fullpage-brand" style="display:inline-flex;align-items:center;gap:10px">
+                <?php if ($kp_fp_logo !== '') : ?>
+                    <img class="kp-fullpage-brand-logo" src="<?php echo esc_url($kp_fp_logo); ?>" alt="" aria-hidden="true" height="32" style="height:32px;width:auto;max-width:140px;object-fit:contain;border-radius:6px;flex:none">
+                <?php endif; ?>
+                <span class="kp-fullpage-brand-name"><?php echo esc_html($kp_fp_merchant); ?></span>
             </span>
             <span class="kp-fullpage-secured">
                 <span class="kp-fullpage-secured-lock" aria-hidden="true">&#128274;</span>
@@ -57,6 +70,18 @@ unset($GLOBALS['krepling_drawer_render']);
         </div>
     </header>
 
+    <?php if ($kp_fp_standard) : ?>
+    <main class="kp-fullpage-shell kp-fullpage-std">
+        <?php
+        // The real WooCommerce checkout (notices, coupon, form). fullpage-standard.css
+        // lays the form out in two columns; the Krepling panel inside it syncs the
+        // contact and address into the hidden customer fields and hands the card to
+        // WooCommerce's Place order, so Subscriptions processes the order as usual.
+        // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- WooCommerce shortcode output.
+        echo do_shortcode('[woocommerce_checkout]');
+        ?>
+    </main>
+    <?php else : ?>
     <main class="kp-fullpage-shell">
         <div class="kp-fullpage-grid">
             <aside class="kp-fullpage-summary-col kp-drawer kp-fullpage" data-kp-fullpage-summary aria-label="<?php esc_attr_e('Order summary', 'krepling-pay-for-woocommerce'); ?>">
@@ -117,6 +142,7 @@ unset($GLOBALS['krepling_drawer_render']);
             </div>
         </div>
     </main>
+    <?php endif; ?>
 </div>
 
 <?php wp_footer(); ?>
