@@ -3,7 +3,7 @@
  * Plugin Name: Krepling Pay for WooCommerce
  * Plugin URI: https://krepling.com/
  * Description: Enable fast and secure transactions with Krepling's customer friendly checkout. Store payment information safely for card-not-present transactions.
- * Version: 1.3.1
+ * Version: 1.3.2
  * Author: Krepling
  * License: GPLv2 or later
  * License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -21,7 +21,7 @@
 defined('ABSPATH') || exit;
 
 if (!defined('KREPLING_PLUGIN_VERSION')) {
-    define('KREPLING_PLUGIN_VERSION', '1.3.1');
+    define('KREPLING_PLUGIN_VERSION', '1.3.2');
 }
 
 if (!defined('KREPLING_PLUGIN_FILE')) {
@@ -176,6 +176,13 @@ function krepling_get_checkout_display_mode()
     $mode = isset($settings['checkout_display_mode'])
         ? sanitize_text_field((string) $settings['checkout_display_mode'])
         : 'full_page';
+
+    // 'hosted' only works where KREPLING_HOSTED_CHECKOUT_DOMAIN is set. Without it there's
+    // nowhere to redirect, and the store showed WooCommerce's form with the inline Krepling
+    // form inside it (two checkouts, KRPL-494); give those stores the full page instead.
+    if ($mode === 'hosted' && (!defined('KREPLING_HOSTED_CHECKOUT_DOMAIN') || KREPLING_HOSTED_CHECKOUT_DOMAIN === '')) {
+        return 'full_page';
+    }
 
     // New installs (no saved mode) get the full-page checkout; stores that saved
     // 'legacy' keep the inline layout.

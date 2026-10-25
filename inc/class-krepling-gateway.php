@@ -93,7 +93,7 @@ class WC_Krepling_Gateway extends WC_Payment_Gateway
             'checkout_display_mode' => array(
                 'title'       => __('Checkout display', 'krepling-pay-for-woocommerce'),
                 'type'        => 'select',
-                'description' => __('How the Krepling Pay checkout appears to shoppers.', 'krepling-pay-for-woocommerce'),
+                'description' => __('How the Krepling Pay checkout appears to shoppers. The Krepling-hosted page needs a hosted checkout domain from Krepling; until it is set up, shoppers get the full-page checkout.', 'krepling-pay-for-woocommerce'),
                 'default'     => 'full_page',
                 'desc_tip'    => true,
                 'options'     => array(

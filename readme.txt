@@ -4,7 +4,7 @@ Tags: payments, checkout, woocommerce, subscriptions, wallet
 Requires at least: 6.5
 Tested up to: 7.0
 Requires PHP: 8.0
-Stable tag: 1.3.1
+Stable tag: 1.3.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 Requires WooCommerce: 8.2
@@ -174,6 +174,10 @@ Deactivate and delete the plugin from the WordPress Plugins page.
 
 == Changelog ==
 
+= 1.3.2 =
+
+* "Krepling-hosted page" on a store without a hosted checkout domain now shows the full-page checkout, instead of the WooCommerce form with a second Krepling form inside it
+
 = 1.3.1 =
 
 * Includes the compressed (WOFF2) checkout font files, so browsers no longer request missing fonts
@@ -210,6 +214,9 @@ Deactivate and delete the plugin from the WordPress Plugins page.
 * Initial release
 
 == Upgrade Notice ==
+
+= 1.3.2 =
+Stores set to the Krepling-hosted page without a hosted domain show one checkout again.
 
 = 1.3.1 =
 Checkout fonts load without missing-file errors.
