@@ -54,6 +54,37 @@
       setText(getPaymentErrorNode(), message || 'Unable to continue with checkout.');
     }
 
+    // KRPL-501: the contact, address and card checks already put their message under the field
+    // that needs fixing. Repeating it in the payment section's line (right under the cardholder
+    // name) made it look like that field's error. When a field shows its own message, scroll to
+    // the first one instead; the payment line is only for problems that belong to no field.
+    var FIELD_MESSAGES = '[data-kp-field-error], [data-kp-contact-error], [data-kp-addr-error], ' +
+      '[data-kp-address-error], [data-kp-identifier-error], [data-kp-signup-error], [data-kp-signup-name-error], #searchAddressError';
+
+    function firstVisibleFieldMessage() {
+      var root = (paymentRoot && paymentRoot.closest && paymentRoot.closest('.kp-legacy-checkout')) || paymentRoot || document;
+      var nodes = root.querySelectorAll(FIELD_MESSAGES);
+      for (var i = 0; i < nodes.length; i++) {
+        if (!nodes[i].hidden && String(nodes[i].textContent || '').trim() && nodes[i].offsetParent !== null) {
+          return nodes[i];
+        }
+      }
+      return null;
+    }
+
+    function showFormProblem(message) {
+      var fieldMessage = firstVisibleFieldMessage();
+
+      if (!fieldMessage) {
+        showPaymentError(message);
+        return;
+      }
+
+      clearPaymentMessages();
+      var field = fieldMessage.parentElement && fieldMessage.parentElement.querySelector('input, select, textarea, .krepling-hosted-field__mount');
+      (field || fieldMessage).scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+
     function showPaymentStatus(message) {
       setText(getPaymentErrorNode(), '');
       setText(getPaymentStatusNode(), message || '');
@@ -772,7 +803,7 @@
       currentFormState = buildStandardCheckoutFormState();
 
       if (!currentFormState.valid) {
-        showPaymentError(currentFormState.message);
+        showFormProblem(currentFormState.message);
         return false;
       }
 
@@ -799,7 +830,7 @@
         submitInFlight = false;
         setPlaceOrderBusy(false);
         if (!error || error.message !== 'Validation failed') {
-          showPaymentError(error && error.message ? String(error.message).trim() : 'Secure card tokenization failed.');
+          showFormProblem(error && error.message ? String(error.message).trim() : 'Secure card tokenization failed.');
         }
       });
 

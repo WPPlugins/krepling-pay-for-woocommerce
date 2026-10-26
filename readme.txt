@@ -4,7 +4,7 @@ Tags: payments, checkout, woocommerce, subscriptions, wallet
 Requires at least: 6.5
 Tested up to: 7.0
 Requires PHP: 8.0
-Stable tag: 1.3.6
+Stable tag: 1.3.7
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 Requires WooCommerce: 8.2
@@ -174,6 +174,13 @@ Deactivate and delete the plugin from the WordPress Plugins page.
 
 == Changelog ==
 
+= 1.3.7 =
+
+* Checkout: the card-type badge no longer covers the card number (it sits at the right of the field and stays put when an error shows)
+* Checkout: a field's error is shown once, under that field, and the page scrolls to it (it was repeated under the cardholder name)
+* Checkout: every field uses the same error border; on narrow screens the card number, expiry and security code fields stay level
+* Settings: the checkout display note says carts with a subscription always use the full-page checkout
+
 = 1.3.6 =
 
 * The Kora button also keeps clear of prices, product names and footer links (controls first, then prices, then the rest, as far as the screen allows)
@@ -236,6 +243,9 @@ Deactivate and delete the plugin from the WordPress Plugins page.
 * Initial release
 
 == Upgrade Notice ==
+
+= 1.3.7 =
+Cleaner card fields and error messages at checkout.
 
 = 1.3.6 =
 The Kora button no longer covers prices, product names or the checkout form.

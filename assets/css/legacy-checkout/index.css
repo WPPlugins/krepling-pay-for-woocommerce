@@ -2818,3 +2818,82 @@ body.admin-bar .kp-legacy-checkout {
   letter-spacing: normal;
   cursor: pointer;
 }
+
+/* KRPL-501 — card fields on the full-page and inline checkouts (the drawer and block checkout
+ * have their own rules).
+ * 1. The card-type badge sat at the LEFT of the card number, over the typed digits (the secure
+ *    field has no inner left padding). It now sits at the right of the field, like the drawer,
+ *    and only once a brand is recognised (a detected brand renders an <img>; the empty state is
+ *    the placeholder <svg>).
+ * 2. Both badges were placed against a box that grows when the field's error message shows, so
+ *    they dropped onto the message. They're anchored to the field wrapper (.kp-cardfield-mount,
+ *    which ends at the field; the message is outside it) and centred on the 34px field.
+ * 3. One error look for every field: contact, address, card and cardholder name. */
+.kp-legacy-checkout .krepling-guest-card-fields--legacy .kp-cardfield-mount {
+  position: relative;
+}
+
+.kp-legacy-checkout .krepling-guest-card-fields--legacy #cardlogo,
+.kp-legacy-checkout .krepling-guest-card-fields--legacy #securitylogo {
+  position: absolute;
+  top: auto;
+  left: auto;
+  right: 10px;
+  bottom: 17px;
+  transform: translateY(50%);
+  margin: 0;
+  padding: 0;
+  line-height: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.kp-legacy-checkout .krepling-guest-card-fields--legacy #cardlogo svg {
+  display: none;
+}
+
+.kp-legacy-checkout .krepling-guest-card-fields--legacy #cardlogo img {
+  display: block;
+  max-width: 30px;
+  max-height: 20px;
+  border-radius: 3px;
+}
+
+.kp-legacy-checkout .krepling-guest-card-fields--legacy #securitylogo svg {
+  display: block;
+  max-width: 24px;
+  height: auto;
+}
+
+.kp-legacy-checkout--guest .addErrorBorder,
+.kp-legacy-checkout--guest .kp-legacy-checkout__input.is-error,
+.kp-legacy-checkout--guest .krepling-hosted-field__mount.is-error,
+.kp-legacy-checkout--guest #card_holder_name.is-error,
+.kp-legacy-checkout .krepling-guest-card-fields--legacy .krepling-hosted-field__mount.is-error,
+.kp-legacy-checkout .krepling-guest-card-fields--legacy #card_holder_name.is-error {
+  border: 2px solid var(--kp-error-color, #d92d20) !important;
+  box-shadow: none !important;
+}
+
+/* KRPL-501: on narrow screens "Expiration Date" and "Security Code" wrap to two lines and pushed
+ * their fields below the card number field. All three labels get the same two-line height, with
+ * the text at the bottom, so the three fields stay level. */
+@media (max-width: 520px) {
+  .kp-legacy-checkout .krepling-guest-card-fields--legacy .card-info-1 .card_label-1,
+  .kp-legacy-checkout .krepling-guest-card-fields--legacy .card-info-2 > .krepling-hosted-field__label,
+  .kp-legacy-checkout .krepling-guest-card-fields--legacy .card-info-3 .krepling-hosted-field__label {
+    display: flex;
+    align-items: flex-end;
+    min-height: 2.5em;
+    line-height: 1.2;
+  }
+
+  /* The card number's label keeps its gap on the inner text; move it outside like the others. */
+  .kp-legacy-checkout .krepling-guest-card-fields--legacy .card-info-1 .card_label-1 {
+    margin-bottom: 8px;
+  }
+
+  .kp-legacy-checkout .krepling-guest-card-fields--legacy .card-info-1 .card_label-1 .card_number {
+    margin-bottom: 0;
+  }
+}
