@@ -4,7 +4,7 @@ Tags: payments, checkout, woocommerce, subscriptions, wallet
 Requires at least: 6.5
 Tested up to: 7.0
 Requires PHP: 8.0
-Stable tag: 1.3.2
+Stable tag: 1.3.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 Requires WooCommerce: 8.2
@@ -174,6 +174,19 @@ Deactivate and delete the plugin from the WordPress Plugins page.
 
 == Changelog ==
 
+= 1.3.4 =
+
+* Kora's text box is open when you open Kora, with a send button (the T button still hides it)
+* Kora's chat keeps each reply in its own bubble, after the shopper's words that led to it
+* On phones and small screens the Kora button moves up so it never covers the cart and checkout buttons
+
+= 1.3.3 =
+
+* Kora keeps talking after she adds or removes a product on the cart or checkout page (the cart updates in place; checkout reloads after she finishes speaking)
+* Kora can read the cart: she can say what is in it and remove products she can't sell herself, such as subscriptions
+* Kora asks how many to remove when there is more than one of a product in the cart
+* When Kora is only on the cart and checkout pages, she no longer sends shoppers to product pages where she isn't available
+
 = 1.3.2 =
 
 * "Krepling-hosted page" on a store without a hosted checkout domain now shows the full-page checkout, instead of the WooCommerce form with a second Krepling form inside it
@@ -214,6 +227,12 @@ Deactivate and delete the plugin from the WordPress Plugins page.
 * Initial release
 
 == Upgrade Notice ==
+
+= 1.3.4 =
+Kora opens ready to type, keeps her chat in order, and no longer covers the checkout button on phones.
+
+= 1.3.3 =
+Kora no longer stops talking after changing the cart, and can read and edit the cart by quantity.
 
 = 1.3.2 =
 Stores set to the Krepling-hosted page without a hosted domain show one checkout again.

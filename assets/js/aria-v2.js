@@ -36,7 +36,7 @@
     var lastCartData   = null;
     var closingSession = false;
     var transcripts    = [];
-    var typeVisible    = false;
+    var typeVisible    = true;   // the text box is open by default (KRPL-500); the T button hides it
     var rafHandle      = 0;
     var frame          = 0;
     var cartCount      = 0;
@@ -44,6 +44,7 @@
     var isSessionResume   = false;  // true when reconnecting to existing session
     var isNavigating      = false;  // true after sending 'navigating', until close
     var usedCheckoutKick  = false;  // true when event=checkout sent in WS URL (skip delayed cue)
+    var reloadAfterTurn   = false;  // checkout page: reload once Kora finishes her reply to a cart change
     var nextPlayAt        = 0;      // AudioContext-time cursor for gap-free scheduled playback
 
     // ── Cookie helpers (sessionId survives page navigations) ───────────────────
@@ -94,6 +95,51 @@
         '</div>';
     document.body.appendChild(launcher);
 
+    // The launcher floats bottom-right; on a narrow screen it can sit on top of "Proceed to
+    // checkout", "Update cart" or the place-order button. While one of those is under it, lift
+    // the launcher just above the button.
+    var AVOID = '.wc-proceed-to-checkout a, a.checkout-button, button[name="update_cart"], #place_order, ' +
+        '.single_add_to_cart_button, .wc-block-cart__submit-button, .wc-block-components-checkout-place-order-button, ' +
+        '[data-kp-pay-button], .kp-pay-button';
+    var avoidQueued = false;
+    function keepLauncherClear() {
+        avoidQueued = false;
+        if (launcher.style.display === 'none') return;
+        // Where it rests without a lift (from its CSS, since a lift may still be animating).
+        var box = launcher.getBoundingClientRect();
+        if (!box.width) return;
+        var restBottom = window.innerHeight - (parseFloat(getComputedStyle(launcher).bottom) || 0);
+        var l = { left: box.left, right: box.right, top: restBottom - launcher.offsetHeight, bottom: restBottom };
+        var rects = Array.prototype.map.call(document.querySelectorAll(AVOID), function (btn) { return btn.getBoundingClientRect(); })
+            .filter(function (r) { return r.width && r.height && r.bottom > 0 && r.top < window.innerHeight; });
+        // Lift past each button it would cover, until it sits clear of all of them.
+        var lift = 0, moved = true;
+        while (moved && lift < window.innerHeight / 3) {
+            moved = false;
+            for (var i = 0; i < rects.length; i++) {
+                var r = rects[i], top = l.top - lift, bottom = l.bottom - lift;
+                if (r.left < l.right + 6 && r.right > l.left - 6 && r.top < bottom + 6 && r.bottom > top - 6) {
+                    lift = l.bottom - r.top + 10;
+                    moved = true;
+                }
+            }
+        }
+        // Never lift it more than a third of the screen; past that the shopper can scroll instead.
+        var next = lift > 0 && lift < window.innerHeight / 3 ? 'translateY(' + (-lift) + 'px)' : '';
+        if (launcher.style.transform !== next) launcher.style.transform = next;
+    }
+    function queueLauncherCheck() {
+        if (avoidQueued) return;
+        avoidQueued = true;
+        requestAnimationFrame(keepLauncherClear);
+    }
+    window.addEventListener('scroll', queueLauncherCheck, { passive: true });
+    window.addEventListener('resize', queueLauncherCheck);
+    window.addEventListener('load', queueLauncherCheck);
+    if (window.ResizeObserver) new ResizeObserver(queueLauncherCheck).observe(document.documentElement);
+    queueLauncherCheck();
+    setInterval(queueLauncherCheck, 1000);   // the page can change under it (cart updates, notices)
+
     var panel = document.createElement('div');
     panel.id = 'kora-panel';
     panel.innerHTML =
@@ -119,12 +165,15 @@
         '<div class="kora-quick">' +
             QUICK_PROMPTS.map(function (p) { return '<button>' + p + '</button>'; }).join('') +
         '</div>' +
-        '<div class="kora-type-wrap">' +
-            '<textarea class="kora-input" placeholder="Type a message…" rows="1"></textarea>' +
+        '<div class="kora-type-wrap show">' +
+            '<textarea class="kora-input" placeholder="Type a message…" rows="1" aria-label="Message Kora"></textarea>' +
+            '<button class="kora-send" aria-label="Send">' +
+                '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>' +
+            '</button>' +
         '</div>' +
         '<div class="kora-foot">' +
             '<button class="kora-mic" aria-label="Start voice">' + micIconSvg(false) + '</button>' +
-            '<button class="kora-type-btn" aria-label="Type message" style="margin-left:auto">' +
+            '<button class="kora-type-btn active" aria-label="Hide the text box" style="margin-left:auto">' +
                 '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
                     '<polyline points="4 7 4 4 20 4 20 7"/>' +
                     '<line x1="9" y1="20" x2="15" y2="20"/>' +
@@ -168,6 +217,7 @@
     var typeInput  = panel.querySelector('.kora-input');
     var micBtn     = panel.querySelector('.kora-mic');
     var typeBtn    = panel.querySelector('.kora-type-btn');
+    var sendBtn    = panel.querySelector('.kora-send');
     var orbEl      = panel.querySelector('.kora-orb');
     var cartCountEl= panel.querySelector('.kora-top__cart-count');
     var cartBtn    = panel.querySelector('.kora-top__cart');
@@ -194,6 +244,9 @@
         panel.classList.add('is-open');
         launcher.style.display = 'none';
         startAnimation();
+        if (typeVisible && window.matchMedia && window.matchMedia('(hover: hover)').matches) {
+            setTimeout(function () { typeInput.focus(); }, 50);
+        }
     }
 
     function closePanel() {
@@ -286,21 +339,44 @@
         return existing + separator + incoming;
     }
 
+    // Captions and Kora's words stream in as fragments, and the shopper's caption can arrive after
+    // Kora has started (or even finished) answering. Each reply is kept in one bubble (a new one
+    // after every turn_reset), and a caption that arrives late is placed before the reply it led to.
+    var turnAria = null, turnUser = null;      // this turn's bubbles
+    var prevAria = null, prevHadUser = true, lastResetAt = 0, ariaTurns = 0;
+
     function addMsg(text, role) {
         var clean = String(text || '').trim();
         if (!clean) return;
-        var last = transcripts.length > 0 ? transcripts[transcripts.length - 1] : null;
-        if (last && last.role === role) {
-            if (role === 'user') {
-                last.text = mergeUserTranscript(last.text, clean);
+        if (role === 'aria') {
+            if (turnAria) turnAria.text += ' ' + clean;
+            else { turnAria = { role: 'aria', text: clean }; transcripts.push(turnAria); }
+        } else if (role === 'user') {
+            if (turnUser && transcripts.indexOf(turnUser) !== -1) {
+                turnUser.text = mergeUserTranscript(turnUser.text, clean);
             } else {
-                // Aria output transcription arrives as separate word-chunks — append them.
-                last.text += ' ' + clean;
+                turnUser = { role: 'user', text: clean };
+                // Kora's greeting (her first turn) answers nobody, so a caption never goes before it.
+                var before = turnAria
+                    || (!prevHadUser && prevAria && ariaTurns > 1 && Date.now() - lastResetAt < 2500 ? prevAria : null);
+                var at = before ? transcripts.indexOf(before) : -1;
+                if (at !== -1) transcripts.splice(at, 0, turnUser);
+                else transcripts.push(turnUser);
+                if (before === prevAria) prevHadUser = true;
             }
         } else {
             transcripts.push({ role: role, text: clean });
         }
         renderTranscripts();
+    }
+
+    // A turn ends when Kora has spoken. (turn_reset also comes after a tool call, before she
+    // answers; that one keeps the shopper's words with the reply that follows.)
+    function startNewTurn() {
+        if (!turnAria) return;
+        prevAria = turnAria; prevHadUser = !!turnUser; lastResetAt = Date.now(); ariaTurns++;
+        turnAria = null;
+        turnUser = null;
     }
 
     // ── Session persistence (transcript for display, cookie for reconnect) ─────
@@ -331,14 +407,18 @@
     }
 
     // After Kora changes the cart, bring the store page up to date so the shopper never sees
-    // (or pays) a stale total. Cart and checkout pages are rebuilt from the server: reload them
-    // (Kora's session resumes from its cookie). Other pages refresh the header/mini cart in place.
+    // (or pays) a stale total, without cutting Kora off (KRPL-496/498: a reload 1.5 s after the
+    // change ended the conversation mid-sentence).
+    // - Classic cart page: swap in the cart from a fresh copy of the page, like WooCommerce's own
+    //   "Update cart" does. Block cart: the cart store refetches.
+    // - Checkout: totals come from the server, so the page reloads once Kora has finished her reply
+    //   (turn_reset), as a Kora navigation so the session carries on.
+    // - Other pages refresh the header/mini cart in place.
     function syncStoreCart() {
         var body = document.body.classList;
-        var onCartOrCheckout = (body.contains('woocommerce-cart') || body.contains('woocommerce-checkout'))
-            && !body.contains('woocommerce-order-received');
-        if (onCartOrCheckout) {
-            setTimeout(function () { window.location.reload(); }, 1500);
+        if (body.contains('woocommerce-checkout') && !body.contains('woocommerce-order-received')) {
+            reloadAfterTurn = true;
+            setTimeout(function () { if (reloadAfterTurn) reloadForCart(); }, 12000);
             return;
         }
         if (window.jQuery) window.jQuery(document.body).trigger('wc_fragment_refresh');
@@ -346,6 +426,76 @@
             var store = window.wp && window.wp.data && window.wp.data.dispatch('wc/store/cart');
             if (store && store.invalidateResolutionForStore) store.invalidateResolutionForStore();
         } catch (e) {}
+        if (body.contains('woocommerce-cart')) refreshClassicCart();
+    }
+
+    function refreshClassicCart() {
+        var current = document.querySelector('.woocommerce-cart-form, .wc-empty-cart-message, .cart-empty');
+        var wrap = current && current.closest('.woocommerce');
+        if (!wrap) return;
+        fetch(window.location.href, { credentials: 'same-origin', cache: 'no-store' })
+            .then(function (res) { return res.ok ? res.text() : null; })
+            .then(function (html) {
+                if (!html) return;
+                var doc = new DOMParser().parseFromString(html, 'text/html');
+                var fresh = doc.querySelector('.woocommerce-cart-form, .wc-empty-cart-message, .cart-empty');
+                var freshWrap = fresh && fresh.closest('.woocommerce');
+                if (!freshWrap) return;
+                wrap.innerHTML = freshWrap.innerHTML;
+                if (window.jQuery) window.jQuery(document.body).trigger('updated_wc_div');
+            })
+            .catch(function () {});
+    }
+
+    function reloadForCart() {
+        reloadAfterTurn = false;
+        try { sessionStorage.setItem('kora_suppress_checkout_cue', '1'); } catch (e) {}
+        doNavigate(window.location.href);
+    }
+
+    // The WooCommerce cart as Kora sees it (get_cart and the result of remove_from_cart).
+    function storeApiBase() {
+        return (cfg.cartEndpoint || '').replace(/\/add-item$/, '');
+    }
+
+    function readCart() {
+        return fetch(storeApiBase(), { credentials: 'same-origin', cache: 'no-store' })
+            .then(function (res) { return res.ok ? res.json() : null; });
+    }
+
+    function cartSummary(cart) {
+        if (!cart || !Array.isArray(cart.items)) return null;
+        var minor = cart.totals && cart.totals.currency_minor_unit !== undefined ? parseInt(cart.totals.currency_minor_unit, 10) : 2;
+        var money = function (v) { return (parseInt(v || '0', 10) / Math.pow(10, minor)).toFixed(minor); };
+        return {
+            items: cart.items.map(function (i) {
+                return {
+                    product_id: i.id, name: i.name, quantity: i.quantity,
+                    price: i.prices ? money(i.prices.price) : '',
+                };
+            }),
+            items_count: cart.items_count || 0,
+            total: cart.totals ? money(cart.totals.total_price) : '',
+            currency: cart.totals ? cart.totals.currency_code : '',
+        };
+    }
+
+    function describeCart(summary) {
+        if (!summary || summary.items.length === 0) return 'The cart is empty.';
+        return 'The cart has ' + summary.items.map(function (i) {
+            return i.quantity + ' × ' + i.name + ' (product_id ' + i.product_id + ')';
+        }).join(', ') + '; total ' + summary.total + ' ' + summary.currency + '.';
+    }
+
+    function handleGetCart() {
+        return readCart().then(function (cart) {
+            var summary = cartSummary(cart);
+            if (!summary) return { success: false, message: "Couldn't read the cart. Try again." };
+            updateCartCount(summary.items_count);
+            return { success: true, message: describeCart(summary), cart: summary };
+        }).catch(function () {
+            return { success: false, message: "Couldn't read the cart. Try again." };
+        });
     }
 
     function handleAddToCart(args) {
@@ -381,41 +531,58 @@
         });
     }
 
+    // Removes a product, or `quantity` of it (KRPL-498). With more than one in the cart and no
+    // quantity, nothing is removed: Kora is told to ask the shopper how many first.
     function handleRemoveFromCart(args) {
-        var productId = args.product_id;
+        var productId = parseInt(args.product_id, 10);
         if (!productId) return Promise.resolve({ success: false, message: 'No product ID' });
+        var wanted = parseInt(args.quantity, 10) || 0;
+        var base = storeApiBase();
 
-        var cartBase = (cfg.cartEndpoint || '').replace('/add-item', '');
-        return fetch(cartBase + '/items', { credentials: 'same-origin' })
-            .then(function (res) { return res.json(); })
-            .then(function (items) {
-                var item = (items || []).find(function (i) { return i.id === productId; });
-                if (!item) return { success: false, message: 'Item not found in cart' };
-                return fetch(cartBase + '/remove-item', {
-                    method: 'POST',
-                    credentials: 'same-origin',
-                    headers: { 'Content-Type': 'application/json', 'Nonce': cfg.nonce },
-                    body: JSON.stringify({ key: item.key }),
-                }).then(function (res) {
-                    if (res.ok) {
-                        return res.clone().json().catch(function () { return null; }).then(function (data) {
-                            if (data && data.items_count !== undefined) updateCartCount(data.items_count);
-                            showFeedback('Removed from cart!');
-                            syncStoreCart();
-                            return { success: true };
-                        });
-                    }
-                    return res.json().catch(function () { return {}; }).then(function (err) {
-                        var msg = err.message || res.statusText;
+        return readCart().then(function (cart) {
+            var items = (cart && cart.items) || [];
+            var item = items.find(function (i) { return i.id === productId; });
+            if (!item) {
+                return { success: false, message: 'That product is not in the cart. ' + describeCart(cartSummary(cart)), cart: cartSummary(cart) };
+            }
+            if (!wanted && item.quantity > 1) {
+                return {
+                    success: false, needs_quantity: true, cart: cartSummary(cart),
+                    message: 'The cart has ' + item.quantity + ' × ' + item.name + '. Nothing was removed: ask the shopper whether to remove all ' +
+                        item.quantity + ' or how many, then call remove_from_cart again with quantity.',
+                };
+            }
+            var removeAll = !wanted || wanted >= item.quantity;
+            var request = removeAll
+                ? { path: '/remove-item', body: { key: item.key } }
+                : { path: '/update-item', body: { key: item.key, quantity: item.quantity - wanted } };
+            return fetch(base + request.path, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json', 'Nonce': cfg.nonce },
+                body: JSON.stringify(request.body),
+            }).then(function (res) {
+                return res.json().catch(function () { return null; }).then(function (data) {
+                    if (!res.ok) {
+                        var msg = (data && data.message) || res.statusText;
                         showFeedback('Could not remove: ' + msg);
                         return { success: false, message: msg };
-                    });
+                    }
+                    var summary = cartSummary(data);
+                    if (summary) updateCartCount(summary.items_count);
+                    showFeedback('Removed from cart!');
+                    syncStoreCart();
+                    var removed = removeAll ? item.quantity : wanted;
+                    return {
+                        success: true, cart: summary,
+                        message: 'Removed ' + removed + ' × ' + item.name + '. ' + describeCart(summary),
+                    };
                 });
-            })
-            .catch(function () {
-                showFeedback('Network error removing from cart.');
-                return { success: false, message: 'Network error' };
             });
+        }).catch(function () {
+            showFeedback('Network error removing from cart.');
+            return { success: false, message: 'Network error' };
+        });
     }
 
     // ── Navigation helpers ─────────────────────────────────────────────────────
@@ -679,12 +846,14 @@
                             }));
                         }
                     });
-                } else if (msg.name === 'remove_from_cart') {
-                    handleRemoveFromCart(msg.args || {}).then(function (result) {
+                } else if (msg.name === 'remove_from_cart' || msg.name === 'get_cart') {
+                    var cartTool = msg.name === 'get_cart' ? handleGetCart : handleRemoveFromCart;
+                    cartTool(msg.args || {}).then(function (result) {
                         if (msg.toolUseId && ws && ws.readyState === WebSocket.OPEN) {
                             ws.send(JSON.stringify({
                                 type: 'tool_result', toolUseId: msg.toolUseId,
                                 success: result.success, message: result.message || '',
+                                cart: result.cart || null, needs_quantity: !!result.needs_quantity,
                             }));
                         }
                     });
@@ -701,6 +870,13 @@
 
             case 'barge_in':
                 stopAudioPlayback();
+                break;
+
+            case 'turn_reset':
+                // Kora finished a reply: her next words start a new bubble. If the reply followed
+                // a cart change on checkout, reload now.
+                startNewTurn();
+                if (reloadAfterTurn) whenAudioDone(reloadForCart);
                 break;
 
             case 'error':
@@ -756,6 +932,10 @@
 
         micPromise.then(function () {
             var url = (cfg.relayUrl || '').replace(/\/$/, '') + '?token=' + encodeURIComponent(cfg.token);
+            // caps=cart: this widget answers get_cart and remove_from_cart with a quantity.
+            // scope: the pages Kora is on, so she doesn't send the shopper somewhere without her.
+            url += '&caps=cart';
+            if (cfg.scope) url += '&scope=' + encodeURIComponent(cfg.scope);
 
             var paymentConfirmedEvent = sessionStorage.getItem('kora_payment_confirmed_event');
             if (paymentConfirmedEvent) {
@@ -823,6 +1003,10 @@
 
     function sendTextMessage(text) {
         if (!text) return;
+        // Typed words always go at the end, in a bubble of their own.
+        startNewTurn();
+        prevHadUser = true;
+        turnUser = null;
         addMsg(text, 'user');
         if (ws && ws.readyState === WebSocket.OPEN) {
             sendTextViaWS(text);
@@ -858,6 +1042,7 @@
         typeVisible = !typeVisible;
         typeWrap.classList.toggle('show', typeVisible);
         typeBtn.classList.toggle('active', typeVisible);
+        typeBtn.setAttribute('aria-label', typeVisible ? 'Hide the text box' : 'Type message');
         if (typeVisible) {
             setTimeout(function () {
                 typeInput.focus();
@@ -866,14 +1051,19 @@
         }
     });
 
+    function sendTyped() {
+        var text = typeInput.value.trim();
+        if (text) sendTextMessage(text);
+        typeInput.value = '';
+    }
+
     typeInput.addEventListener('keydown', function (e) {
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
-            var text = typeInput.value.trim();
-            if (text) sendTextMessage(text);
-            typeInput.value = '';
+            sendTyped();
         }
     });
+    sendBtn.addEventListener('click', function () { sendTyped(); typeInput.focus(); });
 
     quickEl.querySelectorAll('button').forEach(function (btn) {
         btn.addEventListener('click', function () { sendTextMessage(btn.textContent); });

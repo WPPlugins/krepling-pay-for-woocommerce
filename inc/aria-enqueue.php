@@ -68,6 +68,12 @@ function krepling_enqueue_aria_widget() {
         'accentColor'     => sanitize_hex_color($settings['plugin-btn-color'] ?? '') ?: '',
         'greeting'        => sanitize_text_field((string) ($settings['aria_greeting'] ?? '')),
         'disableAutoOpen' => function_exists('is_checkout') && is_checkout(),
+        // Which pages Kora is on: the relay stops her sending the shopper to a page without her.
+        'scope'           => match ($scope_setting) {
+            'store'            => 'store',
+            'shopping', 'cart' => 'shopping',
+            default            => 'checkout',
+        },
     ]);
 }
 add_action('wp_enqueue_scripts', 'krepling_enqueue_aria_widget', 20);
