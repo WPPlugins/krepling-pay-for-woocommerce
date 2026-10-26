@@ -4,7 +4,7 @@ Tags: payments, checkout, woocommerce, subscriptions, wallet
 Requires at least: 6.5
 Tested up to: 7.0
 Requires PHP: 8.0
-Stable tag: 1.3.4
+Stable tag: 1.3.5
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 Requires WooCommerce: 8.2
@@ -174,6 +174,10 @@ Deactivate and delete the plugin from the WordPress Plugins page.
 
 == Changelog ==
 
+= 1.3.5 =
+
+* On phones the Kora button also keeps clear of the cart's quantity boxes and remove links
+
 = 1.3.4 =
 
 * Kora's text box is open when you open Kora, with a send button (the T button still hides it)
@@ -227,6 +231,9 @@ Deactivate and delete the plugin from the WordPress Plugins page.
 * Initial release
 
 == Upgrade Notice ==
+
+= 1.3.5 =
+The Kora button keeps clear of every cart control on phones.
 
 = 1.3.4 =
 Kora opens ready to type, keeps her chat in order, and no longer covers the checkout button on phones.

@@ -100,7 +100,7 @@
     // the launcher just above the button.
     var AVOID = '.wc-proceed-to-checkout a, a.checkout-button, button[name="update_cart"], #place_order, ' +
         '.single_add_to_cart_button, .wc-block-cart__submit-button, .wc-block-components-checkout-place-order-button, ' +
-        '[data-kp-pay-button], .kp-pay-button';
+        '[data-kp-pay-button], .kp-pay-button, .woocommerce-cart-form .quantity, .woocommerce-cart-form a.remove';
     var avoidQueued = false;
     function keepLauncherClear() {
         avoidQueued = false;
