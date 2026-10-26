@@ -96,25 +96,25 @@
     document.body.appendChild(launcher);
 
     // The launcher floats bottom-right; on a narrow screen it can sit on top of "Proceed to
-    // checkout", "Update cart" or the place-order button. While one of those is under it, lift
-    // the launcher just above the button.
+    // checkout", "Update cart", the place-order button, a quantity box or a price. While any of
+    // those is under it, lift the launcher just above them. Controls come first: if there's no
+    // spot clear of the prices too, it stays clear of the controls.
     var AVOID = '.wc-proceed-to-checkout a, a.checkout-button, button[name="update_cart"], #place_order, ' +
         '.single_add_to_cart_button, .wc-block-cart__submit-button, .wc-block-components-checkout-place-order-button, ' +
-        '[data-kp-pay-button], .kp-pay-button, .woocommerce-cart-form .quantity, .woocommerce-cart-form a.remove';
+        '[data-kp-pay-button], .kp-pay-button, .woocommerce-cart-form .quantity, .woocommerce-cart-form a.remove, ' +
+        '.cart_totals a, .cart_totals button, .cart_totals select';
+    var AVOID_TEXT = '.woocommerce-Price-amount, .wc-block-components-formatted-money-amount';
+    var AVOID_MORE = '.woocommerce-cart-form .product-name a, .wc-block-cart-item__product a, footer a, [class*="footer"]:not(body):not(html) a';
     var avoidQueued = false;
-    function keepLauncherClear() {
-        avoidQueued = false;
-        if (launcher.style.display === 'none') return;
-        // Where it rests without a lift (from its CSS, since a lift may still be animating).
-        var box = launcher.getBoundingClientRect();
-        if (!box.width) return;
-        var restBottom = window.innerHeight - (parseFloat(getComputedStyle(launcher).bottom) || 0);
-        var l = { left: box.left, right: box.right, top: restBottom - launcher.offsetHeight, bottom: restBottom };
-        var rects = Array.prototype.map.call(document.querySelectorAll(AVOID), function (btn) { return btn.getBoundingClientRect(); })
+    function visibleRects(selector) {
+        return Array.prototype.map.call(document.querySelectorAll(selector), function (el) { return el.getBoundingClientRect(); })
             .filter(function (r) { return r.width && r.height && r.bottom > 0 && r.top < window.innerHeight; });
-        // Lift past each button it would cover, until it sits clear of all of them.
+    }
+    // How far to lift the launcher (resting at `l`) so it sits clear of every rect; -1 if that
+    // needs more than `share` of the screen height (past that the shopper can scroll instead).
+    function liftClearOf(l, rects, share) {
         var lift = 0, moved = true;
-        while (moved && lift < window.innerHeight / 3) {
+        while (moved) {
             moved = false;
             for (var i = 0; i < rects.length; i++) {
                 var r = rects[i], top = l.top - lift, bottom = l.bottom - lift;
@@ -123,9 +123,38 @@
                     moved = true;
                 }
             }
+            if (lift >= window.innerHeight * share) return -1;
         }
-        // Never lift it more than a third of the screen; past that the shopper can scroll instead.
-        var next = lift > 0 && lift < window.innerHeight / 3 ? 'translateY(' + (-lift) + 'px)' : '';
+        return lift;
+    }
+    // On checkout the form's fields run the whole height of the page, so lifting can't help: when
+    // the checkout reaches the launcher's corner (tablet widths), Kora steps aside like she does on
+    // phones; on a wide screen there's free space beside the form and she stays.
+    var CHECKOUT_FORM = '.kp-fullpage-grid, form.woocommerce-checkout, .wc-block-checkout';
+    function checkoutUnderLauncher(l) {
+        if (!document.body.classList.contains('woocommerce-checkout') || document.body.classList.contains('woocommerce-order-received')) return false;
+        return Array.prototype.some.call(document.querySelectorAll(CHECKOUT_FORM), function (el) {
+            var r = el.getBoundingClientRect();
+            return r.width && r.right > l.left - 8 && r.left < l.right + 8;
+        });
+    }
+
+    function keepLauncherClear() {
+        avoidQueued = false;
+        if (launcher.style.display === 'none') return;
+        // Where it rests without a lift (from its CSS, since a lift may still be animating).
+        var box = launcher.getBoundingClientRect();
+        if (!box.width) return;
+        var restBottom = window.innerHeight - (parseFloat(getComputedStyle(launcher).bottom) || 0);
+        var l = { left: box.left, right: box.right, top: restBottom - launcher.offsetHeight, bottom: restBottom };
+        launcher.classList.toggle('kora-launch--aside', checkoutUnderLauncher(l));
+        // Clear as much as there's room for: controls + prices + product names, then controls +
+        // prices, then controls only.
+        var controls = visibleRects(AVOID), prices = visibleRects(AVOID_TEXT);
+        var lift = liftClearOf(l, controls.concat(prices, visibleRects(AVOID_MORE)), 0.5);
+        if (lift < 0) lift = liftClearOf(l, controls.concat(prices), 0.5);
+        if (lift < 0) lift = liftClearOf(l, controls, 0.5);
+        var next = lift > 0 ? 'translateY(' + (-lift) + 'px)' : '';
         if (launcher.style.transform !== next) launcher.style.transform = next;
     }
     function queueLauncherCheck() {

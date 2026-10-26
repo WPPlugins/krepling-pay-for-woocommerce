@@ -563,6 +563,10 @@ body.woocommerce-checkout .kora-launch__orb { width: 48px; height: 48px; }
 body.woocommerce-cart,
 body.woocommerce-checkout { padding-bottom: 88px; }
 
+/* Checkout where the form reaches the launcher (set by aria-v2.js): Kora steps aside. Kept in
+   the layout (visibility, not display) so it can be measured again on resize. */
+#kora-launch.kora-launch--aside { visibility: hidden; pointer-events: none; }
+
 /* Phone checkout: a floating button always covers part of the form while scrolling, and the
    shopper is already paying, so Kora steps aside here (it stays on every other page). */
 @media (max-width: 600px) {

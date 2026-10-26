@@ -4,7 +4,7 @@ Tags: payments, checkout, woocommerce, subscriptions, wallet
 Requires at least: 6.5
 Tested up to: 7.0
 Requires PHP: 8.0
-Stable tag: 1.3.5
+Stable tag: 1.3.6
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 Requires WooCommerce: 8.2
@@ -174,6 +174,11 @@ Deactivate and delete the plugin from the WordPress Plugins page.
 
 == Changelog ==
 
+= 1.3.6 =
+
+* The Kora button also keeps clear of prices, product names and footer links (controls first, then prices, then the rest, as far as the screen allows)
+* On checkout, when the form reaches the Kora button's corner (tablet widths), Kora steps aside as she does on phones
+
 = 1.3.5 =
 
 * On phones the Kora button also keeps clear of the cart's quantity boxes and remove links
@@ -231,6 +236,9 @@ Deactivate and delete the plugin from the WordPress Plugins page.
 * Initial release
 
 == Upgrade Notice ==
+
+= 1.3.6 =
+The Kora button no longer covers prices, product names or the checkout form.
 
 = 1.3.5 =
 The Kora button keeps clear of every cart control on phones.
