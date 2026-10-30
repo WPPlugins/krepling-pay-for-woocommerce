@@ -476,8 +476,11 @@ class WC_Krepling_Gateway extends WC_Payment_Gateway
 
         $previousMerchantId = (string) $this->get_option('merchant_id');
         $previousSecretId   = (string) $this->get_option('secret_id');
+        $previousSettings   = get_option($this->get_option_key(), []);
 
         $saved = parent::process_admin_options();
+
+        $this->keep_settings_changed_elsewhere($previousSettings);
 
         $merchantId = trim((string) $this->get_option('merchant_id'));
         $secretId   = trim((string) $this->get_option('secret_id'));
@@ -504,6 +507,37 @@ class WC_Krepling_Gateway extends WC_Payment_Gateway
         }
 
         return $saved;
+    }
+
+    /**
+     * The merchant portal can change settings (checkout display, colours) while this page is
+     * open. Saving the page would write back the values it loaded with, so a field the
+     * merchant didn't touch here keeps the value saved since then.
+     */
+    private function keep_settings_changed_elsewhere($previousSettings)
+    {
+        // phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Nonce checked in process_admin_options(); value is only compared against hashes.
+        $loaded = isset($_POST['krepling_loaded_settings']) ? json_decode(wp_unslash((string) $_POST['krepling_loaded_settings']), true) : null;
+        if (!is_array($loaded) || !is_array($previousSettings)) {
+            return;
+        }
+
+        $changed = false;
+        foreach ($loaded as $key => $hash) {
+            if ($key === 'secret_id' || !array_key_exists($key, $previousSettings) || !isset($this->settings[$key])) {
+                continue;
+            }
+            $unchangedHere = md5((string) $this->settings[$key]) === $hash;
+            $changedElsewhere = md5((string) $previousSettings[$key]) !== $hash;
+            if ($unchangedHere && $changedElsewhere) {
+                $this->settings[$key] = $previousSettings[$key];
+                $changed = true;
+            }
+        }
+
+        if ($changed) {
+            update_option($this->get_option_key(), apply_filters('woocommerce_settings_api_sanitized_fields_' . $this->id, $this->settings), 'yes');
+        }
     }
 
     public function upload_krepling_logo()
@@ -606,6 +640,15 @@ class WC_Krepling_Gateway extends WC_Payment_Gateway
     public function admin_options()
     {
         parent::admin_options();
+        $loaded = [];
+        foreach (array_keys($this->get_form_fields()) as $key) {
+            if ($key !== 'secret_id') {
+                $loaded[$key] = md5((string) $this->get_option($key));
+            }
+        }
+        ?>
+        <input type="hidden" name="krepling_loaded_settings" value="<?php echo esc_attr(wp_json_encode($loaded)); ?>">
+        <?php
         $logo_file = get_option('woocommerce_krepling_logo');
         if (isset($logo_file) && !empty($logo_file)) {
             $url = $logo_file;

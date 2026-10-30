@@ -4,7 +4,7 @@ Tags: payments, checkout, woocommerce, subscriptions, wallet
 Requires at least: 6.5
 Tested up to: 7.0
 Requires PHP: 8.0
-Stable tag: 1.3.7
+Stable tag: 1.3.8
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 Requires WooCommerce: 8.2
@@ -173,6 +173,10 @@ Deactivate and delete the plugin from the WordPress Plugins page.
 3. Saved payment methods selection
 
 == Changelog ==
+
+= 1.3.8 =
+
+* Settings: saving this page no longer undoes changes made in the Krepling merchant portal while it was open (for example the checkout display); only the fields you change here are saved over them
 
 = 1.3.7 =
 
