@@ -9,6 +9,7 @@ require_once __DIR__ . '/application/payment.php';
 require_once __DIR__ . '/view-models/checkout-view-model.php';
 require_once __DIR__ . '/render/payment-markup.php';
 require_once __DIR__ . '/thankyou-phone-prompt.php';
+require_once __DIR__ . '/inline-layout.php';
 
 if (!function_exists('krepling_new_legacy_checkout_is_block_context')) {
     function krepling_new_legacy_checkout_is_block_context()

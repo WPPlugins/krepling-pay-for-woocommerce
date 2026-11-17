@@ -2337,6 +2337,16 @@
 
       var resolved = resolveIdentifierPayload();
       var fingerprint = requestFingerprint(resolved.payload);
+      // In the classic (inline) layout the panel sits in WooCommerce's payment box,
+      // which WooCommerce re-renders on every order review update (e.g. after the
+      // address is filled). The panel then boots again and this lookup runs again
+      // for the same email: an email the shopper already verified for the new
+      // account stays verified (KRPL-775). signup.js still only accepts it while
+      // the email field holds that same address.
+      var priorState = getState();
+      var priorVerifiedEmail = priorState.signupEmailVerified
+        ? String(priorState.signupVerifiedEmail || '').trim().toLowerCase()
+        : '';
 
       if (autoSubmitTimerId) {
         window.clearTimeout(autoSubmitTimerId);
@@ -2413,8 +2423,8 @@
                 step: 'signup',
                 signupMode: 'unrecognized',
                 signupIdentifierPayload: Object.assign({}, resolved.payload),
-                signupEmailVerified: false,
-                signupVerifiedEmail: '',
+                signupEmailVerified: priorVerifiedEmail !== '',
+                signupVerifiedEmail: priorVerifiedEmail,
                 signupOtpSent: false,
                 signupLastOtpEmail: ''
               });

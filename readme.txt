@@ -4,7 +4,7 @@ Tags: payments, checkout, woocommerce, subscriptions, wallet
 Requires at least: 6.5
 Tested up to: 7.0
 Requires PHP: 8.0
-Stable tag: 1.3.8
+Stable tag: 1.3.9
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 Requires WooCommerce: 8.2
@@ -173,6 +173,11 @@ Deactivate and delete the plugin from the WordPress Plugins page.
 3. Saved payment methods selection
 
 == Changelog ==
+
+= 1.3.9 =
+
+* Checkout: with the Inline display on the classic checkout, Krepling now shows inside the payment box instead of sliding in as a side sheet over the other payment methods
+* Checkout: a verified email stays verified when WooCommerce refreshes the payment section (shoppers were asked to verify again)
 
 = 1.3.8 =
 

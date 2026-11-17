@@ -2897,3 +2897,44 @@ body.admin-bar .kp-legacy-checkout {
     margin-bottom: 0;
   }
 }
+
+/* Inline (classic layout), checkout display 'legacy' (KRPL-775). The panel above is
+ * a fixed slide-in sheet (a bottom sheet on phones), which in this layout covered the
+ * checkout page and its other payment methods and looked like the drawer. Here it
+ * stays in WooCommerce's payment box, in the page flow, at the width of the box.
+ * body.kp-checkout-inline comes from inc/legacy-checkout/inline-layout.php. */
+body.kp-checkout-inline .payment_box .kp-legacy-checkout {
+  position: static !important;
+  inset: auto !important;
+  width: 100% !important;
+  max-width: none !important;
+  height: auto !important;
+  max-height: none !important;
+  overflow: visible !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  z-index: auto !important;
+  background: transparent;
+}
+
+body.kp-checkout-inline .payment_box .kp-legacy-checkout,
+body.kp-checkout-inline .payment_box .kp-legacy-checkout__shell,
+body.kp-checkout-inline .payment_box .kp-legacy-checkout__view,
+body.kp-checkout-inline .payment_box .kp-legacy-checkout__grid {
+  height: auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
+}
+
+body.kp-checkout-inline .payment_box .kp-legacy-checkout__shell {
+  width: 100% !important;
+  overflow: visible !important;
+  padding: 16px 0 8px !important;
+  background: transparent;
+}
+
+/* No sticky summary bar inside the page: it slid over the email field when the
+ * shopper scrolled. */
+body.kp-checkout-inline .payment_box .kp-legacy-checkout__section--summary {
+  position: static !important;
+}
