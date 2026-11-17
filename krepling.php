@@ -3,7 +3,7 @@
  * Plugin Name: Krepling Pay for WooCommerce
  * Plugin URI: https://krepling.com/
  * Description: Enable fast and secure transactions with Krepling's customer friendly checkout. Store payment information safely for card-not-present transactions.
- * Version: 1.3.9
+ * Version: 1.3.10
  * Author: Krepling
  * License: GPLv2 or later
  * License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -21,7 +21,7 @@
 defined('ABSPATH') || exit;
 
 if (!defined('KREPLING_PLUGIN_VERSION')) {
-    define('KREPLING_PLUGIN_VERSION', '1.3.9');
+    define('KREPLING_PLUGIN_VERSION', '1.3.10');
 }
 
 if (!defined('KREPLING_PLUGIN_FILE')) {
@@ -66,6 +66,7 @@ if (!function_exists('krepling_load_runtime_dependencies')) {
         require_once KREPLING_PLUGIN_DIR . 'inc/krepling-block-payment.php';
         require_once KREPLING_PLUGIN_DIR . 'inc/apple-pay.php';
         require_once KREPLING_PLUGIN_DIR . 'inc/krepling-subscriptions.php';
+        require_once KREPLING_PLUGIN_DIR . 'inc/refunds.php';
         require_once KREPLING_PLUGIN_DIR . 'inc/block-checkout/bootstrap.php';
         require_once KREPLING_PLUGIN_DIR . 'inc/class-krepling-gateway-bootstrap.php';
         require_once KREPLING_PLUGIN_DIR . 'inc/legacy-checkout/bootstrap.php';
@@ -1810,9 +1811,9 @@ function krepling_enqueue_checkout_payment_refresh_script()
 }
 
 /**
- * Krepling payments are refunded in the Krepling merchant portal. WooCommerce only offers
- * "Refund manually" for this gateway, which records a refund without returning any money,
- * so say so on the order screen.
+ * Explain the two refund buttons on Krepling orders: "Refund via Krepling Pay" returns the money
+ * (inc/refunds.php) and shows in the merchant portal; "Refund manually" only records it in
+ * WooCommerce. A refund made in the portal is not copied back to the WooCommerce order.
  */
 function krepling_admin_order_refund_notice($order_id)
 {
@@ -1823,7 +1824,7 @@ function krepling_admin_order_refund_notice($order_id)
     ?>
     <tr>
         <td colspan="3" class="krepling-refund-note" style="padding-top:10px;color:#646970;text-align:right;">
-            <?php echo esc_html__('Krepling Pay refunds are issued in your Krepling merchant portal (Transactions → Refund). "Refund manually" here only records the refund in WooCommerce; it does not return money to the shopper.', 'krepling-pay-for-woocommerce'); ?>
+            <?php echo esc_html__('"Refund via Krepling Pay" returns the money to the shopper\'s card and shows the refund in your Krepling merchant portal. "Refund manually" only records the refund in WooCommerce; it does not return any money. Refunds made in the Krepling merchant portal are not added to this order.', 'krepling-pay-for-woocommerce'); ?>
         </td>
     </tr>
     <?php

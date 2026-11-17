@@ -34,7 +34,8 @@ if (!function_exists('krepling_subscriptions_debug_renewal_override_enabled')) {
 if (!function_exists('krepling_get_gateway_supports')) {
     function krepling_get_gateway_supports()
     {
-        $supports = ['products'];
+        // 'refunds': WooCommerce → Refund via Krepling (inc/refunds.php).
+        $supports = ['products', 'refunds'];
 
         if (!krepling_subscriptions_is_active()) {
             return $supports;

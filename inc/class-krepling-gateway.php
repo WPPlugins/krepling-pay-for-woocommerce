@@ -33,7 +33,7 @@ class WC_Krepling_Gateway extends WC_Payment_Gateway
         );
         $this->supports = function_exists('krepling_get_gateway_supports')
             ? krepling_get_gateway_supports()
-            : ['products'];
+            : ['products', 'refunds'];
         $this->init_form_fields();
         $this->init_settings();
         $this->enabled = $this->get_option('enabled');
@@ -441,6 +441,20 @@ class WC_Krepling_Gateway extends WC_Payment_Gateway
             'result' => 'success',
             'redirect' => wc_get_checkout_url(),
         ];
+    }
+
+    /**
+     * WooCommerce → Refund via Krepling: refunds the order's Krepling payment (full or partial).
+     *
+     * @return bool|WP_Error
+     */
+    public function process_refund($order_id, $amount = null, $reason = '')
+    {
+        if (!function_exists('krepling_process_wc_refund')) {
+            require_once __DIR__ . '/refunds.php';
+        }
+
+        return krepling_process_wc_refund($order_id, $amount, $reason);
     }
 
     public function webhook()
