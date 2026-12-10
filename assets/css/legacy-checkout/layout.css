@@ -45,6 +45,17 @@
   display: none;
 }
 
+/* Shopper signed in to the store (not Krepling): shown instead of the Sign in / Guest tabs. */
+.kp-legacy-checkout__store-account-note {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(17, 24, 39, 0.05);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
 .kp-legacy-checkout__brand-monogram {
   display: inline-flex;
   align-items: center;

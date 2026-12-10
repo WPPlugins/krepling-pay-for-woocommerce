@@ -549,7 +549,7 @@
         store.subscribe(function (state) {
           prefillFromVerification(state ? state.verificationResponse : null);
 
-          if (state && state.signupMode === 'unrecognized') {
+          if (state && (state.signupMode === 'unrecognized' || state.signupMode === 'store_account')) {
             prefillFromIdentifier(state.signupIdentifierPayload || state.identifierPayload || null);
           }
         });

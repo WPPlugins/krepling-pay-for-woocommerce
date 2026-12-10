@@ -111,6 +111,8 @@
         if (secured) {
           foot.appendChild(secured);
         }
+        reserveFootSpace(foot);
+        revealPaymentMessages(mount);
         return;
       }
 
@@ -120,6 +122,56 @@
       }
       window.setTimeout(attempt, 25);
     })();
+  }
+
+  // The pinned foot overlays the bottom of the scroll area, and the scroll area
+  // reserves room under the form for it. That room was a fixed 132px, but the foot
+  // (pay button + "secured by" line + trust badges) is taller, so even fully
+  // scrolled the last line of the form (where a decline shows) stayed under it.
+  // Publish the foot's real height as --kp-drawer-foot-h for drawer.css.
+  function reserveFootSpace(foot) {
+    var drawer = foot.closest ? foot.closest('.kp-drawer') : null;
+    if (!drawer) {
+      return;
+    }
+    var apply = function () {
+      var h = foot.offsetHeight;
+      if (h > 0) {
+        drawer.style.setProperty('--kp-drawer-foot-h', h + 'px');
+      }
+    };
+    apply();
+    if (typeof window.ResizeObserver === 'function' && foot.getAttribute('data-kp-foot-observed') !== 'true') {
+      foot.setAttribute('data-kp-foot-observed', 'true');
+      new window.ResizeObserver(apply).observe(foot);
+    }
+  }
+
+  // The payment line (a declined card, "Payment failed", ...) sits at the end of
+  // the payment section, which in the drawer is right under the pinned, frosted
+  // pay foot, so a shopper who hasn't scrolled to the very bottom never sees it.
+  // When it (or the status line) appears, scroll it into view above the foot.
+  // The node stays where it is: payments.js and checkout-bridge.js look it up
+  // inside the payment section. (CSS: scroll-margin-bottom clears the foot.)
+  function revealPaymentMessages(mount) {
+    if (typeof window.MutationObserver !== 'function') {
+      return;
+    }
+    var nodes = mount.querySelectorAll('[data-kp-payment-error], [data-kp-payment-status]');
+    Array.prototype.forEach.call(nodes, function (node) {
+      if (node.getAttribute('data-kp-drawer-reveal') === 'true') {
+        return;
+      }
+      node.setAttribute('data-kp-drawer-reveal', 'true');
+      var lastText = '';
+      new window.MutationObserver(function () {
+        var text = node.hidden ? '' : (node.textContent || '').trim();
+        if (text && text !== lastText && typeof node.scrollIntoView === 'function') {
+          node.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        }
+        lastText = text;
+      }).observe(node, { attributes: true, attributeFilter: ['hidden'], childList: true, characterData: true, subtree: true });
+    });
   }
 
   function renderPanel() {

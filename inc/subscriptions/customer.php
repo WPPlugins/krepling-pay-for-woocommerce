@@ -118,28 +118,6 @@ if (!function_exists('krepling_subscriptions_mask_card')) {
     }
 }
 
-if (!function_exists('krepling_subscriptions_new_card_meta')) {
-    function krepling_subscriptions_new_card_meta(array $validatedCard, $cardId, array $base = [])
-    {
-        [$expiryMonth, $expiryYear] = krepling_subscriptions_parse_expiry_parts((string) ($validatedCard['expiry'] ?? ''));
-        $cardType = sanitize_key((string) ($validatedCard['card_type'] ?? ''));
-        $identifiers = krepling_subscriptions_split_payment_identifier($cardId);
-
-        return array_merge($base, [
-            'payment_method_id' => $identifiers['payment_method_id'],
-            'card_id' => $identifiers['card_id'],
-            'card_type' => $cardType,
-            'card_brand' => krepling_subscriptions_normalize_card_type($cardType),
-            'card_expiry' => sanitize_text_field((string) ($validatedCard['expiry'] ?? '')),
-            'card_expiry_month' => $expiryMonth,
-            'card_expiry_year' => $expiryYear,
-            'card_name' => sanitize_text_field((string) ($validatedCard['card_holder_name'] ?? '')),
-            'masked_card' => krepling_subscriptions_mask_card($validatedCard['number'] ?? ''),
-            'card_last4' => substr(preg_replace('/\D+/', '', (string) ($validatedCard['number'] ?? '')), -4),
-        ]);
-    }
-}
-
 if (!function_exists('krepling_subscriptions_refresh_user_detail')) {
     function krepling_subscriptions_refresh_user_detail(array $auth)
     {
@@ -194,7 +172,7 @@ if (!function_exists('krepling_subscriptions_find_matching_payment_method')) {
 
         $targetExpiry = sanitize_text_field((string) ($validatedCard['expiry'] ?? ''));
         $targetType = sanitize_key((string) ($validatedCard['card_type'] ?? ''));
-        $targetLast4 = substr(preg_replace('/\D+/', '', (string) ($validatedCard['number'] ?? '')), -4);
+        $targetLast4 = substr(preg_replace('/\D+/', '', (string) ($validatedCard['last4'] ?? '')), -4);
 
         foreach ($paymentMethods as $paymentMethod) {
             $expiry = sanitize_text_field((string) ($paymentMethod->expiryDate ?? ''));
@@ -318,151 +296,6 @@ if (!function_exists('krepling_subscriptions_auth_selected_address')) {
         }
 
         return krepling_find_checkout_address($auth['user_detail'], $addressId);
-    }
-}
-
-if (!function_exists('krepling_subscriptions_build_authorization_payload')) {
-    function krepling_subscriptions_build_authorization_payload(
-        WC_Order $order,
-        array $meta,
-        array $card = []
-    ) {
-        $settings = get_option('woocommerce_krepling_settings', []);
-        $merchantId = trim((string) ($settings['merchant_id'] ?? ''));
-
-        if ($merchantId === '') {
-            throw new Exception(esc_html__('Krepling payment is not configured correctly. Please contact the store administrator.', 'krepling-pay-for-woocommerce'));
-        }
-
-        $deliveryAddress = function_exists('krepling_wc_block_payment_order_address')
-            ? krepling_wc_block_payment_order_address($order, 'shipping')
-            : [
-                'address1' => trim((string) $order->get_shipping_address_1()),
-                'address2' => trim((string) $order->get_shipping_address_2()),
-                'city' => trim((string) $order->get_shipping_city()),
-                'state' => trim((string) $order->get_shipping_state()),
-                'postcode' => trim((string) $order->get_shipping_postcode()),
-                'country' => trim((string) $order->get_shipping_country()),
-                'region' => trim((string) $order->get_shipping_state()),
-            ];
-        $billingAddress = function_exists('krepling_wc_block_payment_order_address')
-            ? krepling_wc_block_payment_order_address($order, 'billing')
-            : [
-                'address1' => trim((string) $order->get_billing_address_1()),
-                'address2' => trim((string) $order->get_billing_address_2()),
-                'city' => trim((string) $order->get_billing_city()),
-                'state' => trim((string) $order->get_billing_state()),
-                'postcode' => trim((string) $order->get_billing_postcode()),
-                'country' => trim((string) $order->get_billing_country()),
-                'region' => trim((string) $order->get_billing_state()),
-            ];
-        $amounts = function_exists('krepling_wc_block_payment_order_totals')
-            ? krepling_wc_block_payment_order_totals($order)
-            : [
-                'total' => number_format((float) $order->get_total(), 2, '.', ''),
-            ];
-        $currency = $order->get_currency() ?: get_woocommerce_currency();
-        $currencySymbol = get_woocommerce_currency_symbol($currency);
-        $email = !empty($meta['email']) ? sanitize_email((string) $meta['email']) : krepling_subscriptions_order_email($order);
-        $phone = krepling_subscriptions_order_phone($order);
-        $countryCode = krepling_subscriptions_order_country_code($order);
-        $fullName = function_exists('krepling_wc_block_payment_order_full_name')
-            ? krepling_wc_block_payment_order_full_name(
-                $order,
-                ['card_holder_name' => $meta['card_name'] ?? '']
-            )
-            : trim((string) $order->get_formatted_billing_full_name());
-        $cardholder = trim((string) ($meta['card_name'] ?? ''));
-
-        if ($cardholder === '') {
-            $cardholder = $fullName;
-        }
-
-        if ($email === '') {
-            throw new Exception(esc_html__('Enter a valid email address before placing the order.', 'krepling-pay-for-woocommerce'));
-        }
-
-        $nameParts = krepling_subscriptions_split_cardholder_name($cardholder);
-        $cardNumber = !empty($card['number'])
-            ? krepling_wc_block_payment_encrypt_value((string) $card['number'], $merchantId)
-            : krepling_wc_block_payment_encrypt_value('', $merchantId);
-        $expiry = !empty($card['expiry'])
-            ? krepling_wc_block_payment_encrypt_value((string) $card['expiry'], $merchantId)
-            : krepling_wc_block_payment_encrypt_value((string) ($meta['card_expiry'] ?? ''), $merchantId);
-        $cvv = !empty($card['cvv'])
-            ? krepling_wc_block_payment_encrypt_value((string) $card['cvv'], $merchantId)
-            : null;
-
-        $eCom = [];
-        if ($cvv !== null && $cvv !== '') {
-            $eCom['cvc2'] = $cvv;
-        }
-
-        return [
-            'data' => [
-                'id' => null,
-                'type' => 'authorisations',
-                'attributes' => [
-                    'amount' => [
-                        'currency' => $currency,
-                        'value' => $amounts['total'],
-                        'symbol' => $currencySymbol,
-                    ],
-                    'transactionDate' => gmdate('Y-m-d\TH:i:s\Z'),
-                    'expiryDate' => $expiry,
-                    'transactionType' => '00',
-                    'externalReference' => (string) $order->get_id(),
-                    // Do not send placeholder 3DS fields on the legacy authorisation path.
-                    'eCom' => $eCom,
-                    'pos' => ['posCondition' => '59'],
-                    'messageTypeId' => '0200',
-                    'cardNumber' => $cardNumber,
-                    'avs' => [
-                        'postCode' => (string) ($deliveryAddress['postcode'] ?? ''),
-                        'streetAddress' => (string) ($deliveryAddress['address1'] ?? ''),
-                    ],
-                    'CardHolderFirstName' => $nameParts[0],
-                    'CardHolderLastName' => $nameParts[1],
-                    'CardHolderFullName' => $cardholder,
-                    'Email' => $email,
-                    'Phone' => $phone,
-                    'CountryCode' => $countryCode,
-                    'FullName' => $fullName,
-                    'Address' => (string) ($deliveryAddress['address1'] ?? ''),
-                    'Address1' => (string) ($deliveryAddress['address2'] ?? ''),
-                    'City' => (string) ($deliveryAddress['city'] ?? ''),
-                    'State' => (string) ($deliveryAddress['region'] ?? ''),
-                    'ZipCode' => (string) ($deliveryAddress['postcode'] ?? ''),
-                    'Country' => (string) ($deliveryAddress['country'] ?? ''),
-                    'BillingAddress' => (string) ($billingAddress['address1'] ?? ''),
-                    'BillingAddress1' => (string) ($billingAddress['address2'] ?? ''),
-                    'BillingCity' => (string) ($billingAddress['city'] ?? ''),
-                    'BillingState' => (string) ($billingAddress['region'] ?? ''),
-                    'BillingZipCode' => (string) ($billingAddress['postcode'] ?? ''),
-                    'BillingCountry' => (string) ($billingAddress['country'] ?? ''),
-                    'UserId' => (string) absint($meta['user_id'] ?? 0),
-                    'AddressId' => (string) absint($meta['address_id'] ?? 0),
-                    'CardType' => sanitize_key((string) ($meta['card_type'] ?? $card['card_type'] ?? '')),
-                    'PaymentStatus' => false,
-                    'CardId' => sanitize_text_field((string) ($meta['card_id'] ?? '')),
-                    'CardToken' => null,
-                    'MaskedCardNumber' => null,
-                    'TransactionStatus' => 'Pending',
-                    'TransactionId' => null,
-                ],
-                'links' => null,
-                'relationships' => [
-                    'merchant' => [
-                        'data' => [
-                            'type' => 'merchants',
-                            'id' => $merchantId,
-                        ],
-                        'links' => null,
-                    ],
-                    'originalAuth' => null,
-                ],
-            ],
-        ];
     }
 }
 

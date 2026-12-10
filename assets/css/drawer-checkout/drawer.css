@@ -1426,12 +1426,21 @@ body > .iti.iti--container .iti__country-list {
  * behind the overlaying foot — only when the foot actually holds the pay button
  * (it is emptied on the auth / non-payment steps, where :empty hides it and no
  * space is needed). */
+/* --kp-drawer-foot-h is the foot's measured height (drawer.js reserveFootSpace);
+ * the fallback covers the button + "secured by" line + trust badges. */
 .kp-drawer:has(.kp-drawer__foot:not(:empty)) .kp-legacy-checkout__shell {
-  padding-bottom: 132px;
+  padding-bottom: calc(var(--kp-drawer-foot-h, 152px) + 16px);
 }
 
 .kp-drawer__foot:empty {
   display: none;
+}
+
+/* A payment error / status line scrolled into view (drawer.js
+ * revealPaymentMessages) stops above the pinned foot instead of under it. */
+.kp-drawer [data-kp-payment-error],
+.kp-drawer [data-kp-payment-status] {
+  scroll-margin-bottom: calc(var(--kp-drawer-foot-h, 152px) + 16px);
 }
 
 .kp-drawer__foot .kp-legacy-checkout__actions {

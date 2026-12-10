@@ -260,9 +260,13 @@ if (!function_exists('krepling_new_legacy_checkout_enqueue_assets')) {
                 'path' => 'assets/js/legacy-checkout/checkout-bridge.js',
                 'deps' => ['krepling-new-legacy-checkout-wallet'],
             ],
+            'krepling-hosted-fields-protocol' => [
+                'path' => 'assets/js/hosted-fields-protocol.js',
+                'deps' => [],
+            ],
             'krepling-new-legacy-checkout-hosted-fields' => [
                 'path' => 'assets/js/legacy-checkout/hosted-fields.js',
-                'deps' => ['krepling-new-legacy-checkout-bridge'],
+                'deps' => ['krepling-new-legacy-checkout-bridge', 'krepling-hosted-fields-protocol'],
             ],
             'krepling-new-legacy-checkout-payments' => [
                 'path' => 'assets/js/legacy-checkout/payments.js',

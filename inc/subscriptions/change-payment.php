@@ -73,33 +73,12 @@ if (!function_exists('krepling_subscriptions_normalize_block_payment_request')) 
             $paymentData['krepling_payment_method_id'] ??
             ''
         ));
-        $cardNumber = preg_replace(
-            '/\D+/',
-            '',
-            (string) ($paymentData['krepling_customer_card_num'] ?? $paymentData['card_number'] ?? '')
-        );
-        $expiry = sanitize_text_field((string) ($paymentData['krepling_customer_card_expiry'] ?? $paymentData['card_validity_date'] ?? ''));
-        $cvv = preg_replace(
-            '/\D+/',
-            '',
-            (string) (
-                $paymentData['krepling_customer_card_cvv'] ??
-                $paymentData['card_cvv_number'] ??
-                $paymentData['userCardCvv'] ??
-                $paymentData['txtCVVNumberId'] ??
-                ''
-            )
-        );
+        // KRPL-564: card numbers and security codes are never read here; new cards
+        // arrive only as hosted-fields tokens.
         $cardholder = sanitize_text_field((string) ($paymentData['krepling_customer_card_name'] ?? $paymentData['card_holder_name'] ?? ''));
 
         if ($cardId !== '') {
-            return array_filter([
-                'cardIdNum' => $cardId,
-                'userCardCvv' => $cvv,
-                'txtCVVNumberId' => $cvv,
-            ], static function ($value) {
-                return $value !== '';
-            });
+            return ['cardIdNum' => $cardId];
         }
 
         if ($customerId !== '' && $paymentMethodId !== '') {
@@ -116,14 +95,8 @@ if (!function_exists('krepling_subscriptions_normalize_block_payment_request')) 
             });
         }
 
-        return array_filter([
-            'krepling_customer_card_num' => $cardNumber,
-            'krepling_customer_card_expiry' => $expiry,
-            'krepling_customer_card_cvv' => $cvv,
-            'krepling_customer_card_name' => $cardholder,
-        ], static function ($value) {
-            return $value !== '';
-        });
+        // No raw-card fallback (KRPL-564).
+        return [];
     }
 }
 
@@ -153,13 +126,7 @@ if (!function_exists('krepling_subscriptions_get_block_payment_source')) {
             return 'new_card';
         }
 
-        $cardNumber = preg_replace(
-            '/\D+/',
-            '',
-            (string) ($paymentData['krepling_customer_card_num'] ?? $paymentData['card_number'] ?? '')
-        );
-
-        return $cardNumber !== '' ? 'new_card' : '';
+        return '';
     }
 }
 
@@ -601,7 +568,8 @@ if (!function_exists('krepling_subscriptions_log_change_payment_page_submission'
             $postedLegacyTokenSelector = krepling_subscriptions_post_value('payment_token');
         }
 
-        $hasNewCardInput = krepling_subscriptions_post_value('krepling_customer_card_num') !== '';
+        // A new card is present only as a hosted-fields token (KRPL-564).
+        $hasNewCardInput = krepling_subscriptions_request_has_new_card_token();
         $resolvedTokenId = $postedPaymentToken instanceof WC_Payment_Token
             ? absint($postedPaymentToken->get_id())
             : 0;

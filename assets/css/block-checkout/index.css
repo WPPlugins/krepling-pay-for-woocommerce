@@ -993,6 +993,20 @@ button.wc-block-components-checkout-place-order-button[data-krepling-disabled="t
   display: none;
 }
 
+/* Card messages under the secure fields (subscription change-payment, My account add card). */
+.krepling-block-checkout-content .krepling-card-message:empty {
+  display: none;
+}
+
+.krepling-block-checkout-content .krepling-card-message.card_details_error {
+  display: block;
+  margin: 8px 0 0;
+  color: #f00;
+  font-size: 14px;
+  font-weight: 400;
+  font-family: PPRadioGrotesk-Regular;
+}
+
 .krepling-block-checkout-content .addErrorBorder {
   border: 3px solid #f00 !important;
 }

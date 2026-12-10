@@ -1,0 +1,308 @@
+/*
+ * Kora storefront widget — the December 2026 design (v2 widget only; aria.css stays for v1 and v2-shop2).
+ * Part 1: the launcher, the panel and its header, the Start state, messages and the composer.
+ * The states (listening, thinking, cards, toast, badge, dialog) and the product cards are in
+ * kora-panel-states.css.
+ * Sizes and colours are from the design screenshots (tmp_folder/kora-new-design-storefront).
+ */
+
+#kora-launch, #kora-panel {
+  --kora-purple: #8E00E9;   /* always the design purple (user decision): the store's button colour no longer applies */
+  --kora-ring: #E3CBFD;
+  --kora-text: #111117;
+  --kora-text-2: #3C3C42;
+  --kora-muted: #717178;
+  --kora-border: #E4E4E8;
+  --kora-rule: #EBEBEE;
+  --kora-bubble: #F4F5F9;
+  --kora-green: #0FA05C;
+  --kora-red: #DB2B33;
+  --kora-orb: radial-gradient(circle at 32% 25%, #fff 0%, #dcc5fe 12%, #c48af7 30%, #a02cee 55%, #8e00e8 72%, #6a01b0 100%);
+  --kora-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --kora-glass: 0.9;          /* the desktop chat area is 90% solid (the design; header and field solid) */
+  --kora-glass-blur: 20px;    /* and blurs the page behind it */
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  box-sizing: border-box;
+}
+#kora-launch *, #kora-panel * { box-sizing: border-box; }
+
+/* Store themes style buttons and text fields globally; inside Kora they start from nothing. The
+   launcher is a button too, but keeps Kora's own font (set above). */
+#kora-launch, #kora-panel button, #kora-panel textarea {
+  margin: 0;
+  letter-spacing: normal;
+  text-transform: none;
+  text-shadow: none;
+  min-height: 0;
+  -webkit-appearance: none;
+  appearance: none;
+}
+#kora-panel button, #kora-panel textarea { font: inherit; }
+#kora-panel button { background: none; border: 0; padding: 0; color: inherit; cursor: pointer; line-height: 1; box-shadow: none; }
+#kora-panel svg { display: block; flex-shrink: 0; }
+
+/* The orb: a lit sphere, the only thing that loops (it floats; see the motion rules). */
+.kora-orb {
+  display: block;
+  border-radius: 50%;
+  background: var(--kora-orb);
+  flex-shrink: 0;
+}
+@keyframes koraFloat { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
+
+/* ── Launcher: desktop = orb + "Ask Kora" pill, 24px from the corner ── */
+#kora-launch {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 9000;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  text-align: left;
+  color: var(--kora-text);
+}
+.kora-launch__orb { width: 56px; height: 56px; animation: koraFloat 4s ease-in-out infinite; }
+.kora-launch__pill {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  width: 200px;
+  height: 52px;
+  padding: 0 16px;
+  background: #fff;
+  border: 1px solid var(--kora-border);
+  border-radius: 12px;
+  box-shadow: 0 4px 16px rgba(17, 17, 23, 0.07);
+}
+.kora-launch__title { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; line-height: 16px; color: var(--kora-text); }
+.kora-launch__sub { font-size: 12px; line-height: 15px; color: var(--kora-text-2); white-space: nowrap; }
+
+/* Cart and checkout: room under the page, so the launcher never covers a field or the pay button at
+   the bottom (kept from the earlier widget). The whole launcher, pill too, shows there on desktop as on
+   every other page (user decision, 4 Dec); phones show the orb alone everywhere (below). */
+body.woocommerce-cart,
+body.woocommerce-checkout { padding-bottom: 88px; }
+/* Checkout where the form reaches the launcher (set by aria-v2/panel.js): Kora steps aside. Kept in
+   the layout (visibility, not display) so it can be measured again on resize. */
+#kora-launch.kora-launch--aside { visibility: hidden; pointer-events: none; }
+
+/* ── Panel: desktop = 400 × 640, same corner as the launcher, at least 24px from the top ── */
+#kora-panel {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 9100;
+  width: 400px;
+  height: 640px;
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #fff;
+  border: 1px solid var(--kora-border);
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(17, 17, 23, 0.14), 0 2px 6px rgba(17, 17, 23, 0.06);
+  color: var(--kora-text);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(8px);
+  transition: opacity 150ms ease-in, transform 150ms ease-in, visibility 0s linear 150ms;
+}
+#kora-panel.is-open {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  transition: opacity 300ms var(--kora-ease-out), transform 300ms var(--kora-ease-out), visibility 0s;
+}
+
+/* ── Header: orb, "Kora" and the status line; new chat, cart and close ── */
+.kora-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 56px;
+  flex-shrink: 0;
+  padding: 0 9px 0 16px;
+  background: #fff;
+  border-bottom: 1px solid var(--kora-rule);
+}
+.kora-top__orb { width: 28px; height: 28px; }
+.kora-top__id { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.kora-top__title { font-size: 14px; font-weight: 500; line-height: 17px; color: var(--kora-text); }
+.kora-state { display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 15px; color: var(--kora-text-2); }
+.kora-state__dot { width: 6px; height: 6px; border-radius: 50%; background: var(--kora-green); flex-shrink: 0; }
+.kora-top__actions { display: flex; align-items: center; gap: 1px; }
+#kora-panel .kora-top__btn {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  color: var(--kora-text);
+  transition: background-color 150ms ease-out;
+}
+#kora-panel .kora-top__btn:hover { background: var(--kora-bubble); }
+#kora-panel .kora-top__btn:focus-visible { outline: 2px solid var(--kora-purple); outline-offset: 1px; }
+
+/* ── Messages ── */
+.kora-chat {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px;
+  background: linear-gradient(#FBFBFC, #F9F9FA);
+  scroll-behavior: smooth;
+}
+.kora-msg { font-size: 14px; line-height: 17px; overflow-wrap: anywhere; }
+.kora-msg--user {
+  align-self: flex-end;
+  max-width: 84%;
+  padding: 8px 12px;
+  background: var(--kora-bubble);
+  border-radius: 8px;
+  color: var(--kora-text);
+}
+/* Kora: her orb, then her words with no bubble behind them. */
+.kora-msg--aria, .kora-msg--system { display: grid; grid-template-columns: 24px 1fr; column-gap: 8px; align-items: start; color: var(--kora-text); }
+.kora-msg__orb { width: 24px; height: 24px; margin-top: -3px; }
+.kora-msg__text { min-width: 0; }
+
+/* ── Start: the greeting, centred in the message area ── */
+.kora-start {
+  margin: auto 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+.kora-start__orb { width: 64px; height: 64px; margin-bottom: 12px; animation: koraFloat 4s ease-in-out infinite; }
+.kora-start__title { margin: 0 0 8px; font-size: 20px; font-weight: 500; line-height: 24px; letter-spacing: -0.2px; color: var(--kora-text); }
+.kora-start__text { margin: 0 0 14px; max-width: 336px; font-size: 14px; line-height: 17px; color: var(--kora-text-2); }
+.kora-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+#kora-panel .kora-chip {
+  height: 28px;
+  padding: 0 12px;
+  background: #fff;
+  border: 1px solid var(--kora-border);
+  border-radius: 999px;
+  box-shadow: 0 1px 0 rgba(17, 17, 23, 0.04);
+  font-size: 12.5px;
+  line-height: 26px;
+  color: var(--kora-text);
+  white-space: nowrap;
+  transition: border-color 150ms ease-out;
+}
+#kora-panel .kora-chip:hover { border-color: #CFCFD6; }
+
+/* ── Composer: the field, then the mic (or send while there's text); the safety note under them ── */
+.kora-composer { flex-shrink: 0; padding: 12px 16px 14px; background: #fff; border-top: 1px solid var(--kora-rule); }
+.kora-composer__row { display: flex; align-items: center; gap: 8px; }
+.kora-type-wrap { flex: 1; min-width: 0; }
+#kora-panel .kora-input {
+  display: block;
+  width: 100%;
+  height: 36px;
+  max-height: 96px;
+  padding: 9px 12px;
+  background: #fff;
+  border: 1px solid var(--kora-border);
+  border-radius: 8px;
+  resize: none;
+  overflow-y: hidden;
+  font-size: 14px;
+  line-height: 16px;
+  color: var(--kora-text);
+  outline: none;
+  transition: border-color 150ms ease-out, box-shadow 150ms ease-out;
+}
+#kora-panel .kora-input::placeholder { color: var(--kora-muted); opacity: 1; }
+#kora-panel .kora-input:focus { border-color: var(--kora-purple); box-shadow: 0 0 0 3px var(--kora-ring); }
+.kora-composer__btns { position: relative; width: 32px; height: 32px; flex-shrink: 0; }
+#kora-panel .kora-mic, #kora-panel .kora-send {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  transition: opacity 200ms var(--kora-ease-out), transform 200ms var(--kora-ease-out);
+}
+#kora-panel .kora-mic { background: #fff; border: 1px solid var(--kora-border); color: var(--kora-text); }
+#kora-panel .kora-send { background: var(--kora-purple); color: #fff; opacity: 0; transform: rotate(-90deg) scale(0.6); pointer-events: none; }
+/* As soon as there's text in the field the mic shrinks away and the send arrow rotates in. */
+#kora-panel .kora-composer.has-text .kora-mic { opacity: 0; transform: scale(0.6); pointer-events: none; }
+#kora-panel .kora-composer.has-text .kora-send { opacity: 1; transform: none; pointer-events: auto; }
+.kora-foot-note {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 8px 0 0;
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--kora-text-2);
+}
+
+/* ── Phone: the orb alone, and the panel as a sheet from the bottom with the page dimmed above ── */
+@media (max-width: 480px) {
+  #kora-launch { right: 16px; bottom: calc(env(safe-area-inset-bottom, 0px) + 16px); }
+  .kora-launch__pill { display: none; }
+  .kora-launch__orb {
+    width: 52px;
+    height: 52px;
+    box-shadow: 0 6px 16px rgba(110, 0, 200, 0.25);
+  }
+  #kora-panel {
+    top: 56px;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    height: auto;
+    max-height: none;
+    border: 0;
+    border-radius: 16px 16px 0 0;
+    box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.23);
+    transform: translateY(24px);
+  }
+  .kora-chat { background: #fff; }
+  .kora-composer { padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 9px); }
+}
+
+/* Desktop: the chat area is slightly see-through with the page blurred behind it; the header and the field
+   below stay solid white (user request, 7 Dec), and so does the phone sheet (the design). The panel itself is
+   clear, so the chat's 90% doesn't stack up with it. Only where the browser can blur: see-through without the
+   blur would make the words harder to read. */
+@media (min-width: 481px) {
+  @supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+    #kora-panel {
+      background: none;
+      -webkit-backdrop-filter: blur(var(--kora-glass-blur));
+      backdrop-filter: blur(var(--kora-glass-blur));
+    }
+    .kora-chat { background: linear-gradient(rgba(251, 251, 252, var(--kora-glass)), rgba(249, 249, 250, var(--kora-glass))); }
+  }
+}
+
+/* Phone checkout: a floating button always covers part of the form while scrolling, and the shopper
+   is already paying, so Kora steps aside here (it stays on every other page). */
+@media (max-width: 600px) {
+  body.woocommerce-checkout:not(.woocommerce-order-received) #kora-launch { display: none; }
+  body.woocommerce-checkout { padding-bottom: 0; }
+}
+
+/* Reduce motion: no float, no slides; things appear at once. */
+@media (prefers-reduced-motion: reduce) {
+  .kora-launch__orb, .kora-start__orb { animation: none; }
+  #kora-panel, #kora-panel.is-open, #kora-panel .kora-mic, #kora-panel .kora-send { transition: none; }
+}

@@ -7,7 +7,6 @@ defined('ABSPATH') || exit;
     echo krepling_get_guest_card_fields_markup([
         'context' => 'blocks',
         'title' => __('Card Details', 'krepling-pay-for-woocommerce'),
-        'hosted_fields' => true,
     ]);
     ?>
 

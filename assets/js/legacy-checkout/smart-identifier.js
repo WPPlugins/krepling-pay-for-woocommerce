@@ -2329,6 +2329,57 @@
       }, AUTO_SUBMIT_IDLE_MS);
     }
 
+    // KRPL-783: the shopper is signed in to the store (WordPress / WooCommerce
+    // account) but not to Krepling. The view model lists that account's emails.
+    // Such a shopper (in every layout, including the drawer) is prefilled with their account email and, when no Krepling account matches
+    // it, pays with their store account instead of being asked to create a
+    // Krepling account. A Krepling account that does match still signs in by code.
+    function getStoreAccountEmails() {
+      var auth = (getState().viewModel || {}).auth || {};
+      var emails = Array.isArray(auth.store_account_emails) ? auth.store_account_emails : [];
+
+      // The drawer no longer shows Sign in / Guest tabs to a shopper signed in to
+      // the store (payment-shell.php), so it gets the same prefill as the other layouts.
+      if (auth.is_authenticated) {
+        return [];
+      }
+
+      return emails
+        .map(function (email) { return String(email || '').trim().toLowerCase(); })
+        .filter(function (email) { return email !== ''; });
+    }
+
+    function isStoreAccountIdentifier(payload) {
+      var email;
+
+      if (!payload || String(payload.identifier_type || '') !== 'email') {
+        return false;
+      }
+
+      email = String(payload.normalized_identifier || '').trim().toLowerCase();
+
+      return email !== '' && getStoreAccountEmails().indexOf(email) !== -1;
+    }
+
+    function prefillStoreAccountEmail() {
+      var emails;
+
+      // Only once per page: if the shopper clears or changes the field, a later
+      // re-render of WooCommerce's payment box must not put the email back.
+      if (!elements.input || valueOf(elements.input) !== '' || namespace.__storeAccountPrefillDone) {
+        return;
+      }
+
+      emails = getStoreAccountEmails();
+
+      if (!emails.length) {
+        return;
+      }
+
+      namespace.__storeAccountPrefillDone = true;
+      elements.input.value = emails[0];
+    }
+
     function handleLookupAndSendOtp() {
       // Guest tab never looks up the account or sends an OTP.
       if (isGuestTabActive()) {
@@ -2413,6 +2464,27 @@
             }
 
             finalizeRequestFailure();
+
+            if (responseStatus === 1 && !response.recognized && isStoreAccountIdentifier(resolved.payload)) {
+              // Signed in to the store with this email and no Krepling account
+              // matches it: no Krepling sign-up / verification code (KRPL-783).
+              suppressAutoSubmitFingerprint = fingerprint;
+              setRecognizedState(false);
+              setUnrecognizedState(false);
+              setState({
+                step: 'store_account',
+                signupMode: 'store_account',
+                signupIdentifierPayload: Object.assign({}, resolved.payload),
+                signupEmailVerified: false,
+                signupVerifiedEmail: '',
+                signupOtpSent: false,
+                signupLastOtpEmail: ''
+              });
+              resetOtpState();
+              setIdentifierStatus('You’re signed in to this store with this email. Continue to payment.', true);
+              trackAnalytics('store_account_checkout', {});
+              return;
+            }
 
             if (responseStatus === 1 && !response.recognized) {
               suppressAutoSubmitFingerprint = fingerprint;
@@ -3146,6 +3218,7 @@
 
       clearIdentifierFields();
       ensurePhonePlugin();
+      prefillStoreAccountEmail();
       currentValue = elements.input.value || '';
       currentMode = detectIdentifierMode(currentValue);
 

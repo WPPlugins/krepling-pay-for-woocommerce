@@ -1,121 +1,13 @@
 /*
- * Send the tokenize request with an Authorization header. The hosted-fields SDK puts the
- * authorization in the request body, which the PCI gateway doesn't accept (403), so block
- * checkout card payments failed. Same behaviour as the classic checkout's patch in
- * assets/js/legacy-checkout/hosted-fields.js. Defined once per page.
+ * Block checkout card entry (hosted fields v2, KRPL-559).
+ *
+ * Card data is typed into the Krepling hosted-field iframes and tokenized from
+ * inside the iframe origin; this page only ever receives the token, brand,
+ * last 4 and expiry month/year. Nothing in this file reads, validates or
+ * forwards card numbers or security codes — the SDK's own tokenize() does it
+ * inside the iframe. Only protocol 2 is accepted (fail closed otherwise, see
+ * assets/js/hosted-fields-protocol.js).
  */
-/*
- * Check the card values before they are sent, so an empty or malformed card shows a clear
- * message instead of reaching the card service (or the processor, for a short CVV).
- */
-if (!window.kreplingValidateCardValues) {
-    window.kreplingValidateCardValues = function (values) {
-        var number = String(values.cardNumber || '').replace(/\D/g, '');
-        var expiry = String(values.expiry || '').replace(/\D/g, '');
-        var cvv = String(values.cvv || '').replace(/\D/g, '');
-        if (!number && !expiry && !cvv) return 'Enter your card details';
-        var sum = 0;
-        for (var i = 0; i < number.length; i++) {
-            var digit = Number(number.charAt(number.length - 1 - i));
-            if (i % 2 === 1) { digit *= 2; if (digit > 9) digit -= 9; }
-            sum += digit;
-        }
-        if (number.length < 12 || number.length > 19 || sum % 10 !== 0) return 'Enter a valid card number';
-        if (expiry.length !== 4 && expiry.length !== 6) return 'Enter a valid expiration date';
-        var month = Number(expiry.slice(0, 2));
-        var year = Number(expiry.slice(2));
-        if (year < 100) year += 2000;
-        if (month < 1 || month > 12) return 'Enter a valid expiration date';
-        var now = new Date();
-        if (year < now.getFullYear() || (year === now.getFullYear() && month < now.getMonth() + 1)) return 'Your card has expired';
-        var cvvLength = /^3[47]/.test(number) ? 4 : 3;
-        if (cvv.length !== cvvLength) return 'Enter the ' + cvvLength + '-digit security code';
-        return '';
-    };
-    window.kreplingTokenizeErrorMessage = function (result) {
-        if (result && typeof result.message === 'string' && result.message) return result.message;
-        if (result && typeof result.detail === 'string' && result.detail) return result.detail;
-        // Field errors arrive as {"paymentMethod": ["CVV must contain 3 digits."]}.
-        var first = function (value) {
-            if (typeof value === 'string') return value;
-            if (value && typeof value === 'object') {
-                var keys = Object.keys(value);
-                for (var i = 0; i < keys.length; i++) {
-                    var found = first(value[keys[i]]);
-                    if (found) return found;
-                }
-            }
-            return '';
-        };
-        return first(result) || 'Check your card details and try again.';
-    };
-}
-
-if (!window.kreplingUseHeaderAuthTokenize) {
-    window.kreplingUseHeaderAuthTokenize = function (instance, iframeOrigin, tokenizationUrl, authorization) {
-        if (!instance || !tokenizationUrl) {
-            return instance;
-        }
-        instance.tokenize = function (payload) {
-            return new Promise(function (resolve, reject) {
-                var fields = ['cardNumber', 'expiry', 'cvv'];
-                var collected = {};
-                var remaining = fields.length;
-                var listeners = [];
-                var settled = false;
-                function cleanup() {
-                    listeners.forEach(function (l) { window.removeEventListener('message', l); });
-                }
-                fields.forEach(function (fieldName) {
-                    var onMessage = function (event) {
-                        if (settled || event.origin !== iframeOrigin) return;
-                        var data = event.data;
-                        if (!data || data.source !== 'krepling-field' || data.type !== 'value' || data.field !== fieldName) return;
-                        collected[fieldName] = data.value;
-                        if (--remaining > 0) return;
-                        settled = true;
-                        cleanup();
-                        var cardError = window.kreplingValidateCardValues(collected);
-                        if (cardError) {
-                            reject(new Error(cardError));
-                            return;
-                        }
-                        var body = Object.assign({}, payload || {});
-                        body.paymentMethod = Object.assign({}, body.paymentMethod || {});
-                        body.paymentMethod.cardNumber = collected.cardNumber || '';
-                        body.paymentMethod.expiry = (collected.expiry || '').replace(/\s+/g, '');
-                        body.paymentMethod.cvv = collected.cvv || '';
-                        var headers = { 'Content-Type': 'application/json' };
-                        if (authorization) headers.Authorization = authorization;
-                        fetch(tokenizationUrl, { method: 'POST', headers: headers, body: JSON.stringify(body), credentials: 'omit' })
-                            .then(function (response) {
-                                return response.json().then(function (result) {
-                                    if (!response.ok) reject(new Error(window.kreplingTokenizeErrorMessage(result)));
-                                    else resolve(result);
-                                });
-                            })
-                            .catch(reject);
-                    };
-                    window.addEventListener('message', onMessage);
-                    listeners.push(onMessage);
-                });
-                document.querySelectorAll('iframe').forEach(function (iframe) {
-                    try {
-                        var match = (iframe.src || '').match(/[?&]field=([^&]+)/);
-                        if (match && fields.indexOf(decodeURIComponent(match[1])) >= 0) {
-                            iframe.contentWindow.postMessage({ source: 'krepling-sdk', type: 'getValue', field: decodeURIComponent(match[1]) }, iframeOrigin);
-                        }
-                    } catch (e) { /* cross-origin frame not ready */ }
-                });
-                setTimeout(function () {
-                    if (!settled) { cleanup(); reject(new Error('Field timeout during tokenize')); }
-                }, 5000);
-            });
-        };
-        return instance;
-    };
-}
-
 (function (window) {
     var namespace = window.KreplingBlockCheckout = window.KreplingBlockCheckout || {};
     var hostedFieldsScriptPromise = null;
@@ -285,7 +177,7 @@ if (!window.kreplingUseHeaderAuthTokenize) {
     function loadHostedFieldsScript() {
         var config = getHostedFieldsConfig();
 
-        if (window.KreplingHostedFields && typeof window.KreplingHostedFields.create === 'function') {
+        if (window.KreplingHostedFieldsProtocol.isSupported(window.KreplingHostedFields)) {
             return Promise.resolve(window.KreplingHostedFields);
         }
 
@@ -298,26 +190,25 @@ if (!window.kreplingUseHeaderAuthTokenize) {
             var script;
 
             function handleLoad() {
-                if (window.KreplingHostedFields && typeof window.KreplingHostedFields.create === 'function') {
+                if (window.KreplingHostedFieldsProtocol.isSupported(window.KreplingHostedFields)) {
                     resolve(window.KreplingHostedFields);
                     return;
                 }
 
-                reject(new Error('Krepling hosted fields SDK loaded without an initializer.'));
+                // Old (v1) SDK or no initializer: fail closed rather than fall back
+                // to a flow where card values pass through this page.
+                handleError();
             }
 
             function handleError() {
-                reject(new Error('Card payment could not load. Check your connection or turn off content blockers for this page, then refresh.'));
+                reject(new Error(window.KreplingHostedFieldsProtocol.UNAVAILABLE_MESSAGE));
             }
 
             if (existingScript) {
                 existingScript.addEventListener('load', handleLoad, { once: true });
                 existingScript.addEventListener('error', handleError, { once: true });
 
-                if (
-                    window.KreplingHostedFields &&
-                    typeof window.KreplingHostedFields.create === 'function'
-                ) {
+                if (window.KreplingHostedFieldsProtocol.isSupported(window.KreplingHostedFields)) {
                     resolve(window.KreplingHostedFields);
                 }
 
@@ -420,8 +311,13 @@ if (!window.kreplingUseHeaderAuthTokenize) {
     }
 
     function showHostedFieldsExpiryError(root, message) {
+        showHostedFieldError(root, 'expiry', message);
+    }
+
+    // error.field from the SDK ('cardNumber' | 'expiry' | 'cvv') → that field's border.
+    function showHostedFieldError(root, fieldName, message) {
         var cardDetailsError = root ? root.querySelector('#cardDetailsError') : null;
-        var expiryTarget = root ? root.querySelector('#krepling-expiry') : null;
+        var expiryTarget = getHostedFieldTargets(root)[fieldName] || null;
 
         if (
             namespace.validation &&
@@ -684,7 +580,6 @@ if (!window.kreplingUseHeaderAuthTokenize) {
 
             updateHostedFieldsCardLogo(root, '');
 
-            window.kreplingUseHeaderAuthTokenize(instance, config.iframe_origin, config.tokenization_url, authorization);
             state.instance = instance;
             state.initError = '';
 
@@ -757,6 +652,9 @@ if (!window.kreplingUseHeaderAuthTokenize) {
             return paymentData;
         }, function (error) {
             state.tokenizePromise = null;
+            if (error && typeof error.field === 'string' && error.field) {
+                showHostedFieldError(root, error.field, mapHostedFieldsErrorMessage(error));
+            }
             syncCheckoutReadiness(root, setCheckoutReadiness);
             throw error;
         });
@@ -778,6 +676,7 @@ if (!window.kreplingUseHeaderAuthTokenize) {
         getFieldTargets: getHostedFieldTargets,
         allReady: allHostedFieldsReady,
         getFieldErrorTargets: getHostedFieldErrorTargets,
+        showFieldError: showHostedFieldError,
         buildBillingAddressPayload: buildHostedFieldsBillingAddressPayload,
         buildTokenizePayload: buildHostedFieldsTokenizePayload,
         mapResultToPaymentData: mapHostedFieldsResultToPaymentData,

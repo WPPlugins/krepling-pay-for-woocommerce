@@ -35,7 +35,9 @@ if (!function_exists('krepling_get_gateway_supports')) {
     function krepling_get_gateway_supports()
     {
         // 'refunds': WooCommerce → Refund via Krepling (inc/refunds.php).
-        $supports = ['products', 'refunds'];
+        // 'add_payment_method': My account → Payment methods → Add payment method with the secure
+        // card fields (inc/account-payment-methods.php).
+        $supports = ['products', 'refunds', 'add_payment_method'];
 
         if (!krepling_subscriptions_is_active()) {
             return $supports;

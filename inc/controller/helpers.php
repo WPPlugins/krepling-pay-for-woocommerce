@@ -63,6 +63,10 @@ if (!function_exists('krepling_debug_log_key_is_sensitive')) {
             'bearer',
             'cardnumber',
             'card_number',
+            'card_num',
+            'cardnum',
+            'security_code',
+            'securitycode',
             'cardtoken',
             'card_token',
             'cvv',
@@ -272,6 +276,7 @@ if (!function_exists('krepling_exchange_rate_api_latest')) {
             'timeout' => 25,
             'headers' => $headers,
         ));
+        $response = krepling_normalize_transport_error($response, 'exchange rate GET');
 
         if (function_exists('krepling_debug_log')) {
             if (is_wp_error($response)) {
@@ -1907,6 +1912,7 @@ function krepling_services_authenticated_checkout_request($method, $path, $beare
             'body' => wp_json_encode($payload),
         )
     );
+    $response = krepling_normalize_transport_error($response, 'checkout service ' . strtoupper((string) $method) . ' /' . ltrim((string) $path, '/'));
 
     if (is_wp_error($response)) {
         return $response;
@@ -3568,6 +3574,7 @@ function krepling_gateway_change_phone_upstream($path, $bearerToken, array $payl
     $response = wp_remote_request($url, $requestArgs);
 
     krepling_log_temporary_otp_gateway_response($requestMethod, $url, $response);
+    $response = krepling_normalize_transport_error($response, 'gateway ' . $requestMethod . ' ' . $url);
 
     if (is_wp_error($response)) {
         return array(
@@ -3922,6 +3929,7 @@ function krepling_signup_check_services_request($path, array $payload, $logLabel
             'body' => $requestBody,
         )
     );
+    $response = krepling_normalize_transport_error($response, 'smartIdentifier ' . $logLabel);
 
     if (is_wp_error($response)) {
         krepling_debug_log('smartIdentifier ' . $logLabel . '_wp_error', array(

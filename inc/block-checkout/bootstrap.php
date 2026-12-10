@@ -82,6 +82,29 @@ if (!function_exists('krepling_block_checkout_register_script')) {
     }
 }
 
+if (!function_exists('krepling_hosted_fields_register_protocol_script')) {
+    /**
+     * The shared hosted-fields protocol check (assets/js/hosted-fields-protocol.js): every
+     * card-entry script depends on it so only protocol 2 (token-only) fields are used.
+     */
+    function krepling_hosted_fields_register_protocol_script()
+    {
+        $relativePath = 'assets/js/hosted-fields-protocol.js';
+
+        if (!wp_script_is('krepling-hosted-fields-protocol', 'registered')) {
+            wp_register_script(
+                'krepling-hosted-fields-protocol',
+                KREPLING_PLUGIN_URL . $relativePath,
+                [],
+                krepling_block_checkout_asset_version($relativePath),
+                true
+            );
+        }
+
+        return 'krepling-hosted-fields-protocol';
+    }
+}
+
 if (!function_exists('krepling_block_checkout_enqueue_script')) {
     function krepling_block_checkout_enqueue_script($handle, $fileName, array $deps = [])
     {
@@ -119,10 +142,12 @@ if (!function_exists('krepling_block_checkout_register_payment_method_script')) 
             ['wc-settings']
         );
 
+        krepling_hosted_fields_register_protocol_script();
+
         krepling_block_checkout_register_script(
             'krepling-block-checkout-hosted-fields',
             'hosted-fields.js',
-            ['krepling-block-checkout-dom']
+            ['krepling-block-checkout-dom', 'krepling-hosted-fields-protocol']
         );
 
         krepling_block_checkout_register_script(
@@ -180,10 +205,12 @@ if (!function_exists('krepling_block_checkout_register_payment_method_script')) 
 if (!function_exists('krepling_block_checkout_enqueue_subscription_change_payment_script')) {
     function krepling_block_checkout_enqueue_subscription_change_payment_script()
     {
+        krepling_hosted_fields_register_protocol_script();
+
         return krepling_block_checkout_enqueue_script(
             'krepling-block-checkout-subscription-change-payment',
             'subscription-change-payment.js',
-            ['jquery']
+            ['jquery', 'krepling-hosted-fields-protocol']
         );
     }
 }

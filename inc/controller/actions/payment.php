@@ -229,12 +229,10 @@ function krepling_dispatch_payment_action($requestAction)
             }
         }
 
-        $validatedCard = krepling_validate_card_payload(
-            krepling_request_string('addCardNumber'),
-            krepling_request_string('addCardExpiry'),
-            krepling_request_string('addCardCvv'),
-            krepling_request_string('cardFirstName'),
-            krepling_request_string('paymentCardType')
+        // KRPL-564: the card was tokenized in the hosted-field iframe; only its token,
+        // brand, last 4 and expiry reach this server.
+        $validatedCard = krepling_validate_hosted_card_payload(
+            krepling_request_string('cardFirstName')
         );
 
         $existingPaymentMethod = function_exists('krepling_subscriptions_find_matching_payment_method')
@@ -264,7 +262,7 @@ function krepling_dispatch_payment_action($requestAction)
             : [
                 'brand' => sanitize_key((string) ($validatedCard['card_type'] ?? '')),
                 'card_type' => sanitize_key((string) ($validatedCard['card_type'] ?? '')),
-                'last4' => substr(preg_replace('/\D+/', '', (string) ($validatedCard['number'] ?? '')), -4),
+                'last4' => substr(preg_replace('/\D+/', '', (string) ($validatedCard['last4'] ?? '')), -4),
                 'expiryMonth' => substr(preg_replace('/\D+/', '', (string) ($validatedCard['expiry'] ?? '')), 0, 2),
                 'expiryYear' => strlen(preg_replace('/\D+/', '', (string) ($validatedCard['expiry'] ?? ''))) >= 4
                     ? '20' . substr(preg_replace('/\D+/', '', (string) ($validatedCard['expiry'] ?? '')), -2)
@@ -320,263 +318,14 @@ function krepling_dispatch_payment_action($requestAction)
 
             return (string) $fallback;
         };
-        $normalizeCountryCode = static function ($countryValue) {
-            $countryValue = trim((string) $countryValue);
-
-            if ($countryValue === '') {
-                return '';
-            }
-
-            if (strlen($countryValue) === 2) {
-                return strtoupper($countryValue);
-            }
-
-            $normalizedCountryValue = preg_replace('/[^a-z]/', '', strtolower($countryValue));
-            $countryAliases = [
-                'unitedkingdom' => 'GB',
-                'unitedkingdomuk' => 'GB',
-                'greatbritain' => 'GB',
-                'britain' => 'GB',
-                'uk' => 'GB',
-                'england' => 'GB',
-                'unitedstates' => 'US',
-                'unitedstatesofamerica' => 'US',
-                'usa' => 'US',
-                'canada' => 'CA',
-            ];
-
-            if ($normalizedCountryValue !== '' && isset($countryAliases[$normalizedCountryValue])) {
-                return $countryAliases[$normalizedCountryValue];
-            }
-
-            if (function_exists('WC')) {
-                $wc = WC();
-                if ($wc && isset($wc->countries) && is_object($wc->countries) && method_exists($wc->countries, 'get_countries')) {
-                    foreach ((array) $wc->countries->get_countries() as $countryCode => $countryName) {
-                        $normalizedCountryName = preg_replace('/[^a-z]/', '', strtolower((string) $countryName));
-                        if (
-                            strcasecmp((string) $countryName, $countryValue) === 0 ||
-                            ($normalizedCountryValue !== '' && $normalizedCountryName === $normalizedCountryValue) ||
-                            ($normalizedCountryValue !== '' && $normalizedCountryName !== '' && (
-                                strpos($normalizedCountryName, $normalizedCountryValue) === 0 ||
-                                strpos($normalizedCountryValue, $normalizedCountryName) === 0
-                            ))
-                        ) {
-                            return strtoupper((string) $countryCode);
-                        }
-                    }
-                }
-            }
-
-            return strtoupper($countryValue);
-        };
-        $resolveBillingAddress = static function ($userDetail) {
-            if (
-                !is_object($userDetail) ||
-                !isset($userDetail->userVM) ||
-                !is_object($userDetail->userVM) ||
-                empty($userDetail->userVM->checkoutAddress) ||
-                !is_array($userDetail->userVM->checkoutAddress)
-            ) {
-                return null;
-            }
-
-            $selectedAddress = null;
-            foreach ($userDetail->userVM->checkoutAddress as $checkoutAddress) {
-                if (!is_object($checkoutAddress)) {
-                    continue;
-                }
-
-                if ($selectedAddress === null) {
-                    $selectedAddress = $checkoutAddress;
-                }
-
-                if (!empty($checkoutAddress->isDefault)) {
-                    $selectedAddress = $checkoutAddress;
-                    break;
-                }
-            }
-
-            if (!$selectedAddress) {
-                return null;
-            }
-
-            $billingAddress = [
-                'address1' => isset($selectedAddress->billingAddress1) ? trim((string) $selectedAddress->billingAddress1) : '',
-                'address2' => isset($selectedAddress->billingAddress2) ? trim((string) $selectedAddress->billingAddress2) : '',
-                'city' => isset($selectedAddress->billingCity) ? trim((string) $selectedAddress->billingCity) : '',
-                'state' => isset($selectedAddress->billingState) ? trim((string) $selectedAddress->billingState) : '',
-                'postcode' => isset($selectedAddress->billingZip) ? trim((string) $selectedAddress->billingZip) : '',
-                'country' => isset($selectedAddress->billingCountry) ? trim((string) $selectedAddress->billingCountry) : '',
-            ];
-
-            if ($billingAddress['address1'] === '' || $billingAddress['city'] === '' || $billingAddress['state'] === '' || $billingAddress['postcode'] === '' || $billingAddress['country'] === '') {
-                $billingAddress = [
-                    'address1' => isset($selectedAddress->streetAddress1) ? trim((string) $selectedAddress->streetAddress1) : '',
-                    'address2' => isset($selectedAddress->streetAddress2) ? trim((string) $selectedAddress->streetAddress2) : '',
-                    'city' => isset($selectedAddress->city) ? trim((string) $selectedAddress->city) : '',
-                    'state' => isset($selectedAddress->state) ? trim((string) $selectedAddress->state) : '',
-                    'postcode' => isset($selectedAddress->zipCode) ? trim((string) $selectedAddress->zipCode) : '',
-                    'country' => isset($selectedAddress->country) ? trim((string) $selectedAddress->country) : '',
-                ];
-            }
-
-            return $billingAddress;
-        };
-
         if (empty($cardSnapshot['maskedCard']) && !empty($cardSnapshot['last4'])) {
             $cardSnapshot['maskedCard'] = '**** **** **** ' . sanitize_text_field((string) $cardSnapshot['last4']);
         }
 
-        $billingAddress = $resolveBillingAddress($auth['user_detail']);
-        if (!is_array($billingAddress) || empty(array_filter($billingAddress))) {
-            $wcBillingAddress = function_exists('krepling_wc_customer_address_payload')
-                ? krepling_wc_customer_address_payload('billing')
-                : [];
-            $billingAddress = [
-                'address1' => sanitize_text_field((string) ($wcBillingAddress['streetAddress1'] ?? '')),
-                'address2' => sanitize_text_field((string) ($wcBillingAddress['streetAddress2'] ?? '')),
-                'city' => sanitize_text_field((string) ($wcBillingAddress['city'] ?? '')),
-                'state' => sanitize_text_field((string) ($wcBillingAddress['state'] ?? '')),
-                'postcode' => sanitize_text_field((string) ($wcBillingAddress['zipCode'] ?? '')),
-                'country' => sanitize_text_field((string) ($wcBillingAddress['country'] ?? '')),
-            ];
-        }
-
-        $billingCountryCode = $normalizeCountryCode($billingAddress['country'] ?? '');
-        $billingStateCode = trim((string) ($billingAddress['state'] ?? ''));
-        if ($billingCountryCode !== '' && function_exists('krepling_get_state_code')) {
-            $billingStateCode = (string) krepling_get_state_code($billingCountryCode, $billingStateCode);
-        }
-
-        $customerFullName = trim((string) ($validatedCard['card_holder_name'] ?? ''));
-        if ($customerFullName === '' && isset($auth['user_detail']->userVM->fullName)) {
-            $customerFullName = trim((string) $auth['user_detail']->userVM->fullName);
-        }
-
-        $customerFirstName = isset($auth['user_detail']->userVM->firstName)
-            ? trim((string) $auth['user_detail']->userVM->firstName)
-            : '';
-        $customerLastName = isset($auth['user_detail']->userVM->lastName)
-            ? trim((string) $auth['user_detail']->userVM->lastName)
-            : '';
-        if ($customerFirstName === '' && $customerFullName !== '') {
-            $customerNameParts = preg_split('/\s+/', $customerFullName, 2);
-            $customerFirstName = trim((string) ($customerNameParts[0] ?? ''));
-            $customerLastName = trim((string) ($customerNameParts[1] ?? ''));
-        }
-
-        $customerPhone = preg_replace('/\D+/', '', (string) ($auth['user_detail']->userVM->phone ?? ''));
-        $countryDialDigits = preg_replace('/\D+/', '', (string) ($auth['user_detail']->userVM->countryCode ?? ''));
-        if ($countryDialDigits !== '' && $customerPhone !== '' && strpos($customerPhone, $countryDialDigits) !== 0) {
-            $customerPhone = $countryDialDigits . $customerPhone;
-        }
-
-        $tokenizePayload = [
-            'merchantId' => (string) ($krepling_api_keys['merchant_id'] ?? ''),
-            'usage' => 'off_session',
-            'source' => 'woocommerce_saved_card_add',
-            'woo' => [
-                'siteUrl' => function_exists('home_url') ? home_url('/') : '',
-            ],
-            'customer' => [
-                'firstName' => $customerFirstName,
-                'lastName' => $customerLastName,
-                'email' => isset($auth['user_detail']->userVM->email)
-                    ? sanitize_email((string) $auth['user_detail']->userVM->email)
-                    : sanitize_email((string) ($auth['login_email'] ?? '')),
-                'phone' => $customerPhone,
-                'kreplingCustomerId' => sanitize_text_field((string) ($auth['customer_id'] ?? '')),
-                'billingAddress' => [
-                    'line1' => (string) ($billingAddress['address1'] ?? ''),
-                    'line2' => (string) ($billingAddress['address2'] ?? ''),
-                    'city' => (string) ($billingAddress['city'] ?? ''),
-                    'state' => $billingStateCode,
-                    'postalCode' => (string) ($billingAddress['postcode'] ?? ''),
-                    'country' => $billingCountryCode !== '' ? $billingCountryCode : (string) ($billingAddress['country'] ?? ''),
-                ],
-            ],
-            'paymentMethod' => [
-                'cardNumber' => (string) ($validatedCard['number'] ?? ''),
-                'expiry' => (string) ($validatedCard['expiry'] ?? ''),
-                'cvv' => (string) ($validatedCard['cvv'] ?? ''),
-                'cardholderName' => (string) ($validatedCard['card_holder_name'] ?? ''),
-                'cardType' => (string) ($validatedCard['card_type'] ?? ''),
-            ],
-            'transactionContext' => [
-                'type' => 'payment_method_tokenize',
-                'initiator' => 'customer',
-                'offSession' => false,
-            ],
-            'idempotencyKey' => 'saved_card_add_' . wp_generate_uuid4(),
-        ];
-
-        $tokenizeResponse = function_exists('krepling_services_json_request')
-            ? krepling_services_json_request(
-                'POST',
-                '/checkout/payment-method/tokenize',
-                $tokenizePayload,
-                true
-            )
-            : new WP_Error(
-                'krepling_missing_services_client',
-                'Krepling services client is not available.'
-            );
-
-        if (is_wp_error($tokenizeResponse)) {
-            $actionResponse = krepling_json_response([
-                'status' => 502,
-                'message' => $tokenizeResponse->get_error_message(),
-            ]);
-            break;
-        }
-
-        $tokenizeStatusCode = (int) wp_remote_retrieve_response_code($tokenizeResponse);
-        $tokenizeBodyRaw = (string) wp_remote_retrieve_body($tokenizeResponse);
-        $tokenizeBody = json_decode($tokenizeBodyRaw, true);
-        $tokenizeBody = is_array($tokenizeBody) ? $tokenizeBody : [];
-        $tokenizedCustomerId = function_exists('krepling_subscriptions_extract_customer_id')
-            ? krepling_subscriptions_extract_customer_id($tokenizeBody)
-            : sanitize_text_field((string) ($tokenizeBody['customerId'] ?? ''));
-        $tokenizedPaymentMethodId = function_exists('krepling_subscriptions_extract_payment_method_id')
-            ? krepling_subscriptions_extract_payment_method_id($tokenizeBody)
-            : sanitize_text_field((string) ($tokenizeBody['paymentMethodId'] ?? ''));
-
-        if (
-            $tokenizedCustomerId === '' &&
-            $tokenizedPaymentMethodId !== '' &&
-            function_exists('krepling_subscriptions_is_kpm_token') &&
-            krepling_subscriptions_is_kpm_token($tokenizedPaymentMethodId)
-        ) {
-            $tokenizedCustomerId = $tokenizedPaymentMethodId;
-        }
-
-        if (function_exists('krepling_debug_log')) {
-            // TODO: remove temporary add-card tokenized identifier logging after the direct add-card services flow is verified.
-            krepling_debug_log('add_payment_card_services_tokenize.identifiers', [
-                'user_id' => (string) ($auth['user_id'] ?? ''),
-                'customer_id' => $tokenizedCustomerId,
-                'payment_method_id' => $tokenizedPaymentMethodId,
-                'masked_card' => (string) ($cardSnapshot['maskedCard'] ?? ''),
-                'card_type' => (string) ($validatedCard['card_type'] ?? ''),
-                'http_status' => $tokenizeStatusCode,
-            ]);
-        }
-
-        if (
-            !in_array($tokenizeStatusCode, [200, 201], true) ||
-            $tokenizedCustomerId === '' ||
-            $tokenizedPaymentMethodId === ''
-        ) {
-            $actionResponse = krepling_json_response([
-                'status' => $tokenizeStatusCode > 0 ? $tokenizeStatusCode : 422,
-                'message' => $extractServiceDetailMessage(
-                    $tokenizeBody,
-                    'Unable to securely prepare the payment card.'
-                ),
-            ]);
-            break;
-        }
+        // The hosted fields tokenized the card (KRPL-564); krepling_validate_hosted_card_payload()
+        // guarantees both identifiers, so there is no server-side tokenize here.
+        $tokenizedCustomerId = $validatedCard['customer_id'];
+        $tokenizedPaymentMethodId = $validatedCard['payment_method_id'];
 
         $attachUserId = !empty($auth['user_id'])
             ? (string) $auth['user_id']
@@ -1216,10 +965,8 @@ function krepling_dispatch_payment_action($requestAction)
             : strtoupper((string) get_woocommerce_currency());
         $totals = $cartTotals['total'];
         $savedCardId = krepling_request_string('cardIdNum');
-        $cardCvv = krepling_request_digits('txtCVVNumberId');
-
-        $cardNumberForPayment = '';
-        $cardExpiryForPayment = '';
+        // KRPL-564: no card number or security code is read here; a new card arrives
+        // as a hosted-fields token (payment_method_id + customer_id).
         $cardTypeForPayment = null;
         $cardHolderFullName = krepling_request_string('cardName');
         $selectedPaymentMethod = null;
@@ -1242,23 +989,12 @@ function krepling_dispatch_payment_action($requestAction)
                 $cardHolderFullName = trim((string) $auth['user_detail']->userVM->fullName);
             }
 
-            $cardExpiryForPayment = isset($selectedPaymentMethod->expiryDate)
-                ? trim((string) $selectedPaymentMethod->expiryDate)
-                : krepling_request_string('cardExpDate');
             $cardTypeForPayment = isset($selectedPaymentMethod->cardType)
                 ? sanitize_key((string) $selectedPaymentMethod->cardType)
                 : sanitize_key(krepling_request_string('paymentCardType'));
         } else {
-            $validatedPaymentCard = krepling_validate_card_payload(
-                krepling_request_string('customerCardNum'),
-                krepling_request_string('cardExpDate'),
-                $cardCvv,
-                $cardHolderFullName,
-                krepling_request_string('paymentCardType')
-            );
+            $validatedPaymentCard = krepling_validate_hosted_card_payload($cardHolderFullName);
 
-            $cardNumberForPayment = $validatedPaymentCard['number'];
-            $cardExpiryForPayment = $validatedPaymentCard['expiry'];
             $cardTypeForPayment = $validatedPaymentCard['card_type'];
             $cardHolderFullName = $validatedPaymentCard['card_holder_name'];
         }
@@ -1705,56 +1441,6 @@ function krepling_dispatch_payment_action($requestAction)
 
             return (string) $fallback;
         };
-        $normalizeCountryCode = static function ($countryValue) {
-            $countryValue = trim((string) $countryValue);
-
-            if ($countryValue === '') {
-                return '';
-            }
-
-            if (strlen($countryValue) === 2) {
-                return strtoupper($countryValue);
-            }
-
-            $normalizedCountryValue = preg_replace('/[^a-z]/', '', strtolower($countryValue));
-            $countryAliases = [
-                'unitedkingdom' => 'GB',
-                'unitedkingdomuk' => 'GB',
-                'greatbritain' => 'GB',
-                'britain' => 'GB',
-                'uk' => 'GB',
-                'england' => 'GB',
-                'unitedstates' => 'US',
-                'unitedstatesofamerica' => 'US',
-                'usa' => 'US',
-                'canada' => 'CA',
-            ];
-
-            if ($normalizedCountryValue !== '' && isset($countryAliases[$normalizedCountryValue])) {
-                return $countryAliases[$normalizedCountryValue];
-            }
-
-            if (function_exists('WC')) {
-                $wc = WC();
-                if ($wc && isset($wc->countries) && is_object($wc->countries) && method_exists($wc->countries, 'get_countries')) {
-                    foreach ((array) $wc->countries->get_countries() as $countryCode => $countryName) {
-                        $normalizedCountryName = preg_replace('/[^a-z]/', '', strtolower((string) $countryName));
-                        if (
-                            strcasecmp((string) $countryName, $countryValue) === 0 ||
-                            ($normalizedCountryValue !== '' && $normalizedCountryName === $normalizedCountryValue) ||
-                            ($normalizedCountryValue !== '' && $normalizedCountryName !== '' && (
-                                strpos($normalizedCountryName, $normalizedCountryValue) === 0 ||
-                                strpos($normalizedCountryValue, $normalizedCountryName) === 0
-                            ))
-                        ) {
-                            return strtoupper((string) $countryCode);
-                        }
-                    }
-                }
-            }
-
-            return strtoupper($countryValue);
-        };
 
         if (!($order instanceof WC_Order)) {
             $actionResponse = krepling_json_response([
@@ -1775,54 +1461,12 @@ function krepling_dispatch_payment_action($requestAction)
         }
         krepling_store_gift_choice_from_request($order);
 
-        $billingOrderAddress = function_exists('krepling_wc_block_payment_order_address')
-            ? krepling_wc_block_payment_order_address($order, 'billing')
-            : [
-                'address1' => trim((string) $order->get_billing_address_1()),
-                'address2' => trim((string) $order->get_billing_address_2()),
-                'city' => trim((string) $order->get_billing_city()),
-                'state' => trim((string) $order->get_billing_state()),
-                'postcode' => trim((string) $order->get_billing_postcode()),
-                'country' => strtoupper(trim((string) $order->get_billing_country())),
-            ];
-        $billingCountryCode = $normalizeCountryCode($billingOrderAddress['country'] ?? '');
-        $billingStateCode = trim((string) ($billingOrderAddress['state'] ?? ''));
-
-        if ($billingCountryCode !== '' && function_exists('krepling_get_state_code')) {
-            $billingStateCode = (string) krepling_get_state_code($billingCountryCode, $billingStateCode);
-        }
-
-        $customerFullNameForPayment = function_exists('krepling_wc_block_payment_order_full_name')
-            ? krepling_wc_block_payment_order_full_name($order, [
-                'card_holder_name' => $cardHolderFullName,
-                'card_name' => $cardHolderFullName,
-            ])
-            : trim((string) $order->get_formatted_billing_full_name());
-        if ($customerFullNameForPayment === '') {
-            $customerFullNameForPayment = trim((string) $cardHolderFullName);
-        }
-
-        $customerFirstName = trim((string) $order->get_billing_first_name());
-        $customerLastName = trim((string) $order->get_billing_last_name());
-
-        if ($customerFirstName === '' && $customerFullNameForPayment !== '') {
-            $customerNameParts = preg_split('/\s+/', $customerFullNameForPayment, 2);
-            $customerFirstName = trim((string) ($customerNameParts[0] ?? ''));
-            $customerLastName = trim((string) ($customerNameParts[1] ?? ''));
-        }
-
-        $customerPhone = preg_replace('/\D+/', '', (string) $order->get_billing_phone());
-        $countryDialDigits = preg_replace('/\D+/', '', (string) ($auth['user_detail']->userVM->countryCode ?? ''));
-        if ($countryDialDigits !== '' && $customerPhone !== '' && strpos($customerPhone, $countryDialDigits) !== 0) {
-            $customerPhone = $countryDialDigits . $customerPhone;
-        }
-
         $cardSnapshot = function_exists('krepling_subscriptions_card_snapshot_from_validated_card')
             ? krepling_subscriptions_card_snapshot_from_validated_card($validatedPaymentCard)
             : [
                 'brand' => sanitize_key((string) ($validatedPaymentCard['card_type'] ?? '')),
                 'card_type' => sanitize_key((string) ($validatedPaymentCard['card_type'] ?? '')),
-                'last4' => substr(preg_replace('/\D+/', '', (string) ($validatedPaymentCard['number'] ?? '')), -4),
+                'last4' => substr(preg_replace('/\D+/', '', (string) ($validatedPaymentCard['last4'] ?? '')), -4),
                 'expiryMonth' => substr(preg_replace('/\D+/', '', (string) ($validatedPaymentCard['expiry'] ?? '')), 0, 2),
                 'expiryYear' => strlen(preg_replace('/\D+/', '', (string) ($validatedPaymentCard['expiry'] ?? ''))) >= 4
                     ? '20' . substr(preg_replace('/\D+/', '', (string) ($validatedPaymentCard['expiry'] ?? '')), -2)
@@ -1835,139 +1479,13 @@ function krepling_dispatch_payment_action($requestAction)
             $cardSnapshot['maskedCard'] = '**** **** **** ' . sanitize_text_field((string) $cardSnapshot['last4']);
         }
 
-        $tokenizePayload = [
-            'merchantId' => (string) ($krepling_api_keys['merchant_id'] ?? ''),
-            'usage' => 'off_session',
-            'source' => 'woocommerce_legacy_checkout',
-            'woo' => [
-                'siteUrl' => function_exists('home_url') ? home_url('/') : '',
-            ],
-            'customer' => [
-                'firstName' => $customerFirstName,
-                'lastName' => $customerLastName,
-                'email' => sanitize_email((string) $order->get_billing_email()),
-                'phone' => $customerPhone,
-                'kreplingCustomerId' => sanitize_text_field((string) ($auth['customer_id'] ?? '')),
-                'billingAddress' => [
-                    'line1' => (string) ($billingOrderAddress['address1'] ?? ''),
-                    'line2' => (string) ($billingOrderAddress['address2'] ?? ''),
-                    'city' => (string) ($billingOrderAddress['city'] ?? ''),
-                    'state' => $billingStateCode,
-                    'postalCode' => (string) ($billingOrderAddress['postcode'] ?? ''),
-                    'country' => $billingCountryCode !== '' ? $billingCountryCode : (string) ($billingOrderAddress['country'] ?? ''),
-                ],
-            ],
-            'paymentMethod' => [
-                'cardNumber' => (string) $cardNumberForPayment,
-                'expiry' => (string) $cardExpiryForPayment,
-                'cvv' => (string) $cardCvv,
-                'cardholderName' => (string) $cardHolderFullName,
-                'cardType' => (string) ($cardTypeForPayment ?? ''),
-            ],
-            'transactionContext' => [
-                'type' => 'payment_method_tokenize',
-                'initiator' => 'customer',
-                'offSession' => false,
-            ],
-            'idempotencyKey' => 'legacy_checkout_tokenize_' . $order->get_id() . '_' . wp_generate_uuid4(),
-        ];
-
-        krepling_log_debug_message(
-            '[KREPLING CHECKOUT DEBUG] legacy_manual_card_services_tokenize.request => ' .
-            wp_json_encode(krepling_mask_sensitive($tokenizePayload))
-        );
-
-        $tokenizeResponse = function_exists('krepling_services_json_request')
-            ? krepling_services_json_request(
-                'POST',
-                '/checkout/payment-method/tokenize',
-                $tokenizePayload,
-                true
-            )
-            : new WP_Error(
-                'krepling_missing_services_client',
-                'Krepling services client is not available.'
-            );
-
-        if (is_wp_error($tokenizeResponse)) {
-            $actionResponse = krepling_json_response([
-                'status' => 502,
-                'message' => $tokenizeResponse->get_error_message(),
-                'thankyou_url' => null,
-                'order_id' => $order->get_id(),
-                'order_key' => $order->get_order_key(),
-                'debug' => $paymentDebug + [
-                    'wp_error' => $tokenizeResponse->get_error_message(),
-                ],
-            ]);
-            break;
-        }
-
-        $tokenizeStatusCode = (int) wp_remote_retrieve_response_code($tokenizeResponse);
-        $tokenizeBodyRaw = (string) wp_remote_retrieve_body($tokenizeResponse);
-        $tokenizeBody = json_decode($tokenizeBodyRaw, true);
-        $tokenizeBody = is_array($tokenizeBody) ? $tokenizeBody : [];
-        $tokenizedCustomerId = function_exists('krepling_subscriptions_extract_customer_id')
-            ? krepling_subscriptions_extract_customer_id($tokenizeBody)
-            : sanitize_text_field((string) ($tokenizeBody['customerId'] ?? ''));
-        $tokenizedPaymentMethodId = function_exists('krepling_subscriptions_extract_payment_method_id')
-            ? krepling_subscriptions_extract_payment_method_id($tokenizeBody)
-            : sanitize_text_field((string) ($tokenizeBody['paymentMethodId'] ?? ''));
-
-        if (
-            $tokenizedCustomerId === '' &&
-            $tokenizedPaymentMethodId !== '' &&
-            function_exists('krepling_subscriptions_is_kpm_token') &&
-            krepling_subscriptions_is_kpm_token($tokenizedPaymentMethodId)
-        ) {
-            $tokenizedCustomerId = $tokenizedPaymentMethodId;
-        }
-
-        $paymentDebug['tokenize_http_status'] = $tokenizeStatusCode;
-        $paymentDebug['tokenize_message'] = $extractServiceDetailMessage(
-            $tokenizeBody,
-            'Unable to tokenize payment method.'
-        );
-        $paymentDebug['tokenize_success'] = in_array($tokenizeStatusCode, [200, 201], true) &&
-            $tokenizedCustomerId !== '' &&
-            $tokenizedPaymentMethodId !== '';
-        $paymentDebug['tokenize_customer_id_present'] = $tokenizedCustomerId !== '';
-        $paymentDebug['tokenize_payment_method_id_present'] = $tokenizedPaymentMethodId !== '';
-
-        if (function_exists('krepling_debug_log')) {
-            // TODO: remove temporary legacy manual-card tokenized identifier logging after services migration is verified.
-            krepling_debug_log('legacy_manual_card_services_tokenize.identifiers', [
-                'order_id' => $order->get_id(),
-                'customer_id' => $tokenizedCustomerId,
-                'payment_method_id' => $tokenizedPaymentMethodId,
-                'masked_card' => (string) ($cardSnapshot['maskedCard'] ?? ''),
-                'card_type' => (string) ($cardTypeForPayment ?? ''),
-                'http_status' => $tokenizeStatusCode,
-                'success' => $paymentDebug['tokenize_success'],
-            ]);
-        }
-
-        krepling_log_debug_message(
-            '[KREPLING CHECKOUT DEBUG] legacy_manual_card_services_tokenize.response => ' .
-            wp_json_encode([
-                'http_status' => $tokenizeStatusCode,
-                'body' => krepling_mask_sensitive($tokenizeBody),
-            ])
-        );
-
-        if (!$paymentDebug['tokenize_success']) {
-            $actionResponse = krepling_json_response([
-                'status' => $tokenizeStatusCode > 0 ? $tokenizeStatusCode : 422,
-                'message' => $paymentDebug['tokenize_message'] !== ''
-                    ? $paymentDebug['tokenize_message']
-                    : 'Unable to securely prepare the card for payment.',
-                'thankyou_url' => null,
-                'order_id' => $order->get_id(),
-                'order_key' => $order->get_order_key(),
-                'debug' => $paymentDebug,
-            ]);
-            break;
-        }
+        // The hosted fields tokenized the card (KRPL-564); krepling_validate_hosted_card_payload()
+        // guarantees both identifiers, so there is no server-side tokenize here.
+        $tokenizedCustomerId = $validatedPaymentCard['customer_id'];
+        $tokenizedPaymentMethodId = $validatedPaymentCard['payment_method_id'];
+        $paymentDebug['tokenize_success'] = true;
+        $paymentDebug['tokenize_customer_id_present'] = true;
+        $paymentDebug['tokenize_payment_method_id_present'] = true;
 
         $tokenizedPaymentData = [
             'payment_source' => 'new_card',
@@ -2163,8 +1681,6 @@ function krepling_dispatch_payment_action($requestAction)
             'hosted_fields_tokenized' => krepling_request_string('hosted_fields_tokenized'),
             'cardIdNum' => krepling_request_string('cardIdNum'),
             'card_id' => krepling_request_string('card_id'),
-            'userCardCvv' => krepling_request_digits('userCardCvv'),
-            'txtCVVNumberId' => krepling_request_digits('txtCVVNumberId'),
             'customerId' => krepling_request_string('customerId'),
             'paymentMethodId' => krepling_request_string('paymentMethodId'),
             'customer_id' => krepling_request_string('customer_id'),
@@ -2178,6 +1694,34 @@ function krepling_dispatch_payment_action($requestAction)
             'card_expiry_year' => krepling_request_string('card_expiry_year'),
             'defer_signup_create_until_after_payment' => 'yes',
         ];
+
+        // A card saved with the store (My account → Payment methods): only its WooCommerce token id
+        // is posted. It must belong to the signed-in customer; the gateway then charges the saved
+        // payment method (no card details involved). Posted Krepling ids are never trusted here.
+        if ($paymentData['payment_source'] === 'store_saved_card') {
+            $storeCard = function_exists('krepling_store_cards_resolve_for_payment')
+                ? krepling_store_cards_resolve_for_payment(krepling_request_int('wc_token_id'), get_current_user_id())
+                : new WP_Error('krepling_store_card_unavailable', 'Saved cards are unavailable right now.', ['status' => 422]);
+
+            if (is_wp_error($storeCard)) {
+                $errorData = $storeCard->get_error_data();
+                $actionResponse = krepling_json_response([
+                    'status' => is_array($errorData) && !empty($errorData['status']) ? (int) $errorData['status'] : 422,
+                    'message' => $storeCard->get_error_message(),
+                    'card_details_status' => 1,
+                    'thankyou_url' => null,
+                    'error_code' => $storeCard->get_error_code(),
+                ]);
+                break;
+            }
+
+            $paymentData = array_merge($paymentData, krepling_store_cards_payment_data($storeCard), [
+                'hosted_fields_tokenized' => '',
+                'cardIdNum' => '',
+                'card_id' => '',
+            ]);
+        }
+
         $order = function_exists('krepling_new_legacy_checkout_order_from_request')
             ? krepling_new_legacy_checkout_order_from_request()
             : null;
@@ -2283,21 +1827,23 @@ function krepling_dispatch_payment_action($requestAction)
             'payment_source' => krepling_request_string('payment_source'),
             'cardIdNum' => krepling_request_string('cardIdNum'),
             'card_id' => krepling_request_string('card_id'),
-            'userCardCvv' => krepling_request_digits('userCardCvv'),
-            'txtCVVNumberId' => krepling_request_digits('txtCVVNumberId'),
-            'krepling_customer_card_num' => krepling_request_string('krepling_customer_card_num'),
-            'krepling_customer_card_expiry' => krepling_request_string('krepling_customer_card_expiry'),
-            'krepling_customer_card_cvv' => krepling_request_digits('krepling_customer_card_cvv'),
             'krepling_customer_card_name' => krepling_request_string('krepling_customer_card_name'),
-            'card_number' => krepling_request_string('card_number'),
-            'card_validity_date' => krepling_request_string('card_validity_date'),
-            'card_cvv_number' => krepling_request_digits('card_cvv_number'),
             'card_holder_name' => krepling_request_string('card_holder_name'),
             'cardHolderName' => krepling_request_string('cardHolderName'),
             'cardholdername' => krepling_request_string('cardholdername'),
             'payment_card_type' => krepling_request_string('payment_card_type'),
             'paymentCardType' => krepling_request_string('paymentCardType'),
             'paymentcardtype' => krepling_request_string('paymentcardtype'),
+            // New cards arrive only as hosted-fields tokens (KRPL-564).
+            'hosted_fields_tokenized' => krepling_request_string('hosted_fields_tokenized'),
+            'customerId' => krepling_request_string('customerId'),
+            'paymentMethodId' => krepling_request_string('paymentMethodId'),
+            'customer_id' => krepling_request_string('customer_id'),
+            'payment_method_id' => krepling_request_string('payment_method_id'),
+            'card_brand' => krepling_request_string('card_brand'),
+            'card_last4' => krepling_request_string('card_last4'),
+            'card_expiry_month' => krepling_request_string('card_expiry_month'),
+            'card_expiry_year' => krepling_request_string('card_expiry_year'),
         ];
 
         $isSubscriptionBlockPayment = function_exists('krepling_subscriptions_should_process_block_checkout_order') &&

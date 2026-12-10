@@ -35,6 +35,77 @@ if (!function_exists('krepling_subscriptions_ensure_customer_id')) {
     }
 }
 
+if (!function_exists('krepling_subscriptions_schedule_context')) {
+    /**
+     * The subscription's schedule, sent with each payment (as woo.schedule) so the Krepling merchant portal can show
+     * the amount, billing period and next payment date of a WooCommerce-managed subscription.
+     * WooCommerce stays the owner of the schedule; this is a snapshot. No card or personal data.
+     */
+    function krepling_subscriptions_schedule_context($subscription)
+    {
+        if (!is_object($subscription) || !method_exists($subscription, 'get_billing_period')) {
+            return [];
+        }
+
+        $context = [];
+        $period = sanitize_key((string) $subscription->get_billing_period());
+        if (in_array($period, ['day', 'week', 'month', 'year'], true)) {
+            $context['billingPeriod'] = $period;
+            $context['billingInterval'] = max(1, (int) $subscription->get_billing_interval());
+        }
+
+        if (method_exists($subscription, 'get_date')) {
+            // WooCommerce Subscriptions dates are GMT 'Y-m-d H:i:s' (0 when not set).
+            $nextPayment = (string) $subscription->get_date('next_payment', 'gmt');
+            if ($nextPayment !== '' && $nextPayment !== '0') {
+                $timestamp = strtotime($nextPayment . ' UTC');
+                if ($timestamp) {
+                    $context['nextPaymentAt'] = gmdate('Y-m-d\\TH:i:s\\Z', $timestamp);
+                }
+            }
+        }
+
+        if (method_exists($subscription, 'get_total')) {
+            $context['recurringTotal'] = wc_format_decimal($subscription->get_total(), 2);
+        }
+        if (method_exists($subscription, 'get_currency')) {
+            $context['currency'] = (string) $subscription->get_currency();
+        }
+
+        if (method_exists($subscription, 'get_items')) {
+            $names = [];
+            foreach ($subscription->get_items() as $item) {
+                if (is_object($item) && method_exists($item, 'get_name')) {
+                    $names[] = wp_strip_all_tags((string) $item->get_name());
+                }
+            }
+            $names = array_values(array_filter(array_unique($names)));
+            if (!empty($names)) {
+                $context['productName'] = substr(implode(', ', $names), 0, 200);
+            }
+        }
+
+        return $context;
+    }
+}
+
+if (!function_exists('krepling_subscriptions_with_schedule')) {
+    /**
+     * Adds the schedule under its own 'schedule' key. It must stay nested: the idempotency key is
+     * built from the context's scalar values, and the schedule (next payment date) changes over
+     * time, so a retried payment would otherwise get a new key.
+     */
+    function krepling_subscriptions_with_schedule(array $context, $subscription)
+    {
+        $schedule = krepling_subscriptions_schedule_context($subscription);
+        if (!empty($schedule)) {
+            $context['schedule'] = $schedule;
+        }
+
+        return $context;
+    }
+}
+
 if (!function_exists('krepling_subscriptions_build_woo_context')) {
     function krepling_subscriptions_build_woo_context(WC_Order $order)
     {
@@ -49,7 +120,7 @@ if (!function_exists('krepling_subscriptions_build_woo_context')) {
                 $context['parentOrderId'] = $parentOrder->get_id();
             }
 
-            return $context;
+            return krepling_subscriptions_with_schedule($context, $order);
         }
 
         if (krepling_subscriptions_order_contains_renewal($order)) {
@@ -68,6 +139,7 @@ if (!function_exists('krepling_subscriptions_build_woo_context')) {
             $firstSubscription = reset($subscriptions);
             if ($firstSubscription instanceof WC_Order) {
                 $context['subscriptionId'] = $firstSubscription->get_id();
+                $context = krepling_subscriptions_with_schedule($context, $firstSubscription);
             }
         }
 
@@ -85,12 +157,19 @@ if (!function_exists('krepling_subscriptions_build_renewal_woo_context')) {
             'parentOrderId' => 0,
         ];
 
+        // "Renew now" from My account: optional, so a decline leaves the subscription active in
+        // WooCommerce; the portal must not call it past due (KRPL-784). Not in the idempotency key.
+        if (function_exists('wcs_order_contains_early_renewal') && wcs_order_contains_early_renewal($order)) {
+            $context['earlyRenewal'] = true;
+        }
+
         if (function_exists('wcs_get_subscriptions_for_renewal_order')) {
             $subscriptions = (array) wcs_get_subscriptions_for_renewal_order($order);
             $subscription = reset($subscriptions);
 
             if ($subscription instanceof WC_Order) {
                 $context['subscriptionId'] = $subscription->get_id();
+                $context = krepling_subscriptions_with_schedule($context, $subscription);
 
                 if (method_exists($subscription, 'get_parent_id')) {
                     $parentOrderId = absint($subscription->get_parent_id());
@@ -110,6 +189,7 @@ if (!function_exists('krepling_subscriptions_build_renewal_woo_context')) {
             $subscription = reset($subscriptions);
             if ($subscription instanceof WC_Order) {
                 $context['subscriptionId'] = $subscription->get_id();
+                $context = krepling_subscriptions_with_schedule($context, $subscription);
 
                 if (empty($context['parentOrderId']) && method_exists($subscription, 'get_parent_id')) {
                     $parentOrderId = absint($subscription->get_parent_id());
@@ -275,18 +355,25 @@ if (!function_exists('krepling_subscriptions_build_customer_payload')) {
     }
 }
 
-if (!function_exists('krepling_subscriptions_build_payment_method_input_from_validated_card')) {
-    function krepling_subscriptions_build_payment_method_input_from_validated_card(array $validatedCard)
+if (!function_exists('krepling_subscriptions_request_has_new_card_token')) {
+    /**
+     * The form carries a new card as a hosted-fields token (customer id + payment method id).
+     * The only way a new card reaches the server (KRPL-564); the values are validated later by
+     * krepling_subscriptions_build_tokenized_request_meta().
+     */
+    function krepling_subscriptions_request_has_new_card_token()
     {
-        return array_filter([
-            'cardNumber' => preg_replace('/\D+/', '', (string) ($validatedCard['number'] ?? '')),
-            'expiry' => sanitize_text_field((string) ($validatedCard['expiry'] ?? '')),
-            'cvv' => preg_replace('/\D+/', '', (string) ($validatedCard['cvv'] ?? '')),
-            'cardholderName' => sanitize_text_field((string) ($validatedCard['card_holder_name'] ?? '')),
-            'cardType' => sanitize_key((string) ($validatedCard['card_type'] ?? '')),
-        ], static function ($value) {
-            return $value !== '' && $value !== null;
-        });
+        if (krepling_subscriptions_post_value('customerId') === '') {
+            return false;
+        }
+
+        foreach (['newPaymentMethodId', 'new_payment_method_id', 'paymentMethodId'] as $key) {
+            if (krepling_subscriptions_post_value($key) !== '') {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
 
@@ -383,37 +470,6 @@ if (!function_exists('krepling_subscriptions_build_tokenized_request_meta')) {
             'card_last4' => sanitize_text_field((string) krepling_subscriptions_post_value('card_last4')),
             'card_expiry_month' => $expiryMonth,
             'card_expiry_year' => $expiryYear,
-        ], static function ($value) {
-            return $value !== '' && $value !== null;
-        });
-    }
-}
-
-if (!function_exists('krepling_subscriptions_build_payment_method_input_from_saved_method')) {
-    function krepling_subscriptions_build_payment_method_input_from_saved_method($paymentMethod, $cvv = '')
-    {
-        if (!is_object($paymentMethod)) {
-            return [];
-        }
-
-        $cardSnapshot = krepling_subscriptions_card_snapshot_from_payment_method($paymentMethod);
-        $maskedCardNumber = sanitize_text_field((string) ($paymentMethod->maskedCardNumber ?? ''));
-        $identifiers = krepling_subscriptions_split_payment_identifier((string) ($paymentMethod->cardId ?? ''));
-
-        return array_filter([
-            'cardNumber' => $maskedCardNumber !== ''
-                ? $maskedCardNumber
-                : sanitize_text_field((string) ($paymentMethod->cardId ?? '')),
-            'expiry' => sanitize_text_field((string) ($paymentMethod->expiryDate ?? '')),
-            'cvv' => preg_replace('/\D+/', '', (string) $cvv),
-            'cardholderName' => $cardSnapshot['cardholderName'] ?? '',
-            'cardType' => sanitize_key((string) ($paymentMethod->cardType ?? '')),
-            'paymentMethodId' => $identifiers['payment_method_id'],
-            'brand' => $cardSnapshot['brand'] ?? '',
-            'last4' => $cardSnapshot['last4'] ?? '',
-            'expiryMonth' => $cardSnapshot['expiryMonth'] ?? '',
-            'expiryYear' => $cardSnapshot['expiryYear'] ?? '',
-            'maskedCard' => $cardSnapshot['maskedCard'] ?? '',
         ], static function ($value) {
             return $value !== '' && $value !== null;
         });
@@ -565,7 +621,8 @@ if (!function_exists('krepling_subscriptions_card_snapshot_from_validated_card')
     function krepling_subscriptions_card_snapshot_from_validated_card(array $validatedCard)
     {
         [$expiryMonth, $expiryYear] = krepling_subscriptions_parse_expiry_parts((string) ($validatedCard['expiry'] ?? ''));
-        $last4 = substr(preg_replace('/\D+/', '', (string) ($validatedCard['number'] ?? '')), -4);
+        // Hosted-fields cards carry only last4 (KRPL-564); 'number' is always empty.
+        $last4 = substr(preg_replace('/\D+/', '', (string) ($validatedCard['last4'] ?? '')), -4);
         $brand = krepling_subscriptions_normalize_card_type((string) ($validatedCard['card_type'] ?? ''));
 
         return [

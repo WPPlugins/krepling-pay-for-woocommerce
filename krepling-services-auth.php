@@ -89,6 +89,7 @@ if (!function_exists('krepling_services_get_token')) {
                 'body' => wp_json_encode($payload),
             )
         );
+        $response = krepling_normalize_transport_error($response, 'services POST /auth/merchant-token');
 
         if (is_wp_error($response)) {
             return $response;
@@ -322,7 +323,7 @@ if (!function_exists('krepling_services_json_request')) {
             }
         }
 
-        return $response;
+        return krepling_normalize_transport_error($response, 'services ' . $requestMethod . ' /' . ltrim((string) $path, '/'));
     }
 }
 

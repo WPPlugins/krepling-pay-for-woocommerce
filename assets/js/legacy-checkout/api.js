@@ -99,17 +99,33 @@
     return '***' + digits.slice(-4);
   }
 
+  // Keys whose values never go to the console or sessionStorage: secrets, and card / payment-method
+  // identifiers (the hosted-fields token, Krepling customer and card ids, last 4, expiry).
+  var REDACTED_KEY_PARTS = [
+    'password', 'otp', 'nonce', 'token', 'secret', 'authorization',
+    'cvv', 'cvc', 'security', 'cardnum', 'card_num', 'cardnumber', 'card_number', 'last4', 'expiry', 'expdate', 'cardexp', 'exp_month', 'exp_year',
+    'paymentmethod', 'payment_method_id', 'customerid', 'customer_id', 'cardid', 'card_id'
+  ];
+
+  function isRedactedKey(lowerKey) {
+    for (var i = 0; i < REDACTED_KEY_PARTS.length; i++) {
+      if (lowerKey.indexOf(REDACTED_KEY_PARTS[i]) !== -1) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
   function sanitizeScalar(key, value) {
     var stringValue = String(value == null ? '' : value);
     var lowerKey = String(key || '').toLowerCase();
 
-    if (
-      lowerKey.indexOf('password') !== -1 ||
-      lowerKey.indexOf('otp') !== -1 ||
-      lowerKey.indexOf('nonce') !== -1 ||
-      lowerKey.indexOf('token') !== -1 ||
-      lowerKey.indexOf('cvv') !== -1
-    ) {
+    if (typeof value === 'boolean') {
+      return value;
+    }
+
+    if (isRedactedKey(lowerKey)) {
       return '***redacted***';
     }
 
@@ -142,10 +158,11 @@
   }
 
   function appendAuthDebug(eventType, context) {
+    // Every entry is sanitized here, so no caller can log a token or card detail by mistake.
     var entry = $.extend({
       timestamp: new Date().toISOString(),
       event: eventType
-    }, context || {});
+    }, sanitizePayload(context || {}));
 
     authDebugLog.push(entry);
 
@@ -161,10 +178,11 @@
   }
 
   function appendPaymentDebug(eventType, context) {
+    // Every entry is sanitized here, so no caller can log a token or card detail by mistake.
     var entry = $.extend({
       timestamp: new Date().toISOString(),
       event: eventType
-    }, context || {});
+    }, sanitizePayload(context || {}));
 
     paymentDebugLog.push(entry);
 

@@ -151,6 +151,45 @@ if (!function_exists('krepling_new_legacy_checkout_saved_addresses')) {
     }
 }
 
+if (!function_exists('krepling_new_legacy_checkout_store_account_emails')) {
+    /**
+     * Email addresses of the shopper's own store (WordPress / WooCommerce) account
+     * while they are signed in to the store: the account email and the account's
+     * saved billing email (KRPL-783). The checkout panel prefills the first one and,
+     * when no Krepling account matches it, lets the signed-in customer pay with their
+     * store account instead of asking them to create a Krepling account. Nothing is
+     * trusted from these: the payment runs like a guest payment.
+     *
+     * @return string[] lower-case, unique, valid emails ([] when signed out)
+     */
+    function krepling_new_legacy_checkout_store_account_emails()
+    {
+        if (!function_exists('is_user_logged_in') || !is_user_logged_in() || !function_exists('wp_get_current_user')) {
+            return [];
+        }
+
+        $user = wp_get_current_user();
+        if (!is_object($user) || empty($user->ID)) {
+            return [];
+        }
+
+        $candidates = [(string) $user->user_email];
+        if (function_exists('get_user_meta')) {
+            $candidates[] = (string) get_user_meta($user->ID, 'billing_email', true);
+        }
+
+        $emails = [];
+        foreach ($candidates as $candidate) {
+            $email = strtolower(trim(sanitize_email($candidate)));
+            if ($email !== '' && is_email($email) && !in_array($email, $emails, true)) {
+                $emails[] = $email;
+            }
+        }
+
+        return $emails;
+    }
+}
+
 if (!function_exists('krepling_new_legacy_checkout_account_identifiers')) {
     function krepling_new_legacy_checkout_account_identifiers($userDetail)
     {
@@ -886,6 +925,12 @@ if (!function_exists('krepling_new_legacy_checkout_view_model')) {
         $savedAddresses = is_object($renderableUserDetail)
             ? krepling_new_legacy_checkout_saved_addresses($renderableUserDetail)
             : [];
+        // Cards saved with the store (My account → Payment methods) join the Krepling account
+        // cards in one list; a card already on the Krepling account is not listed twice.
+        $storeSavedCards = function_exists('krepling_store_cards_for_checkout') && function_exists('get_current_user_id')
+            ? krepling_store_cards_for_checkout(get_current_user_id(), $savedPaymentMethods)
+            : [];
+        $checkoutSavedPaymentMethods = array_merge($savedPaymentMethods, $storeSavedCards);
 
         if (function_exists('krepling_debug_log')) {
             $sessionAddressesForDebug = (
@@ -956,11 +1001,16 @@ if (!function_exists('krepling_new_legacy_checkout_view_model')) {
                 'is_authenticated' => $isAuthenticated,
                 'login_email' => $loginEmail,
                 'remembered_email' => $rememberedKreplingEmail,
+                // Signed in to the store (not to Krepling): see KRPL-783.
+                'store_account_emails' => $isAuthenticated
+                    ? []
+                    : krepling_new_legacy_checkout_store_account_emails(),
                 'user_id' => $authenticatedAccountIdentifiers['user_id'],
                 'native_user_id' => $authenticatedAccountIdentifiers['native_user_id'],
                 'customer_id' => $authenticatedAccountIdentifiers['customer_id'],
                 'effective_account_id' => $authenticatedAccountIdentifiers['effective_account_id'],
                 'saved_payment_methods_count' => count($savedPaymentMethods),
+                'store_saved_cards_count' => count($storeSavedCards),
                 'saved_addresses_count' => count($savedAddresses),
                 'debug_snapshot' => [
                     'rendered_authenticated' => $isAuthenticated,
@@ -1024,7 +1074,7 @@ if (!function_exists('krepling_new_legacy_checkout_view_model')) {
                     ? krepling_is_gateway_frontend_available()
                     : false,
             ],
-            'saved_payment_methods' => $savedPaymentMethods,
+            'saved_payment_methods' => $checkoutSavedPaymentMethods,
             'saved_addresses' => $savedAddresses,
             'account' => is_object($renderableUserDetail)
                 ? krepling_new_legacy_checkout_account_summary($renderableUserDetail, $savedPaymentMethods, $savedAddresses, $loginEmail)

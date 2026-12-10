@@ -1,0 +1,59 @@
+/*
+ * Kora storefront widget — the December 2026 design, part 3: checking out in the chat (frames 12–14):
+ * the order, the QR code and Paid, under Kora's words (aria-v2/checkout.js). Parts 1 and 2 are
+ * kora-panel.css and kora-panel-states.css, which also holds the buttons' look.
+ */
+
+/* In Kora's text column, under her words. */
+.kora-rows, .kora-pay-actions, .kora-qr-wrap { grid-column: 2; }
+
+/* ── The order, and the paid order: plain rows, label left and value right, no card or dividers ── */
+.kora-rows { margin-top: 10px; }
+.kora-row { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; line-height: 23px; }
+.kora-row__label { min-width: 0; overflow: hidden; color: var(--kora-text-2); white-space: nowrap; text-overflow: ellipsis; }
+.kora-row__value { flex-shrink: 0; color: var(--kora-text); }
+.kora-row--total .kora-row__label { color: var(--kora-text); }
+.kora-pay-actions { display: flex; align-items: center; gap: 6px; margin-top: 12px; }
+
+/* ── The QR code: the code in a white frame, and beside it its status, what to do, the total and the countdown ── */
+.kora-qr-wrap { margin-top: 10px; }
+.kora-qr { display: flex; align-items: center; gap: 16px; }
+.kora-qr__code {
+  flex-shrink: 0;
+  width: 136px;
+  height: 136px;
+  padding: 8px;
+  background: #fff;
+  border: 1px solid var(--kora-border);
+  border-radius: 12px;
+}
+.kora-qr__code img { display: block; width: 118px; height: 118px; transition: opacity 200ms ease-out; }
+.kora-qr__info { min-width: 0; }
+.kora-qr__status { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; font-weight: 500; line-height: 16px; color: var(--kora-text); }
+.kora-qr__status::before { content: ""; flex-shrink: 0; width: 6px; height: 6px; border-radius: 50%; background: var(--kora-purple); }
+.kora-qr__text { margin: 6px 0 0; font-size: 13px; line-height: 16px; color: var(--kora-text-2); }
+.kora-qr__meta { margin: 6px 0 0; font-size: 12px; line-height: 15px; color: var(--kora-text-2); }
+/* Expired: the code fades and its dot greys; the button offers a new one. */
+.kora-qr--expired .kora-qr__code img { opacity: 0.25; }
+.kora-qr--expired .kora-qr__status::before { background: #A0A0A2; }
+
+/* ── Paid: a short confetti burst from Kora's orb (about 1s), then gone ── */
+.kora-confetti { position: absolute; top: 78px; left: 28px; z-index: 5; width: 0; height: 0; pointer-events: none; }
+.kora-confetti__piece {
+  position: absolute;
+  width: 10px;
+  height: 4px;
+  border-radius: 1px;
+  opacity: 0;
+  animation: koraConfetti 1s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.kora-confetti__piece--dot { width: 6px; height: 6px; border-radius: 50%; }
+@keyframes koraConfetti {
+  0%   { opacity: 0.9; transform: translate(0, 0) rotate(0deg); }
+  70%  { opacity: 0.8; }
+  100% { opacity: 0; transform: translate(var(--kora-dx), var(--kora-dy)) rotate(var(--kora-turn)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kora-confetti { display: none; }
+  .kora-qr__code img { transition: none; }
+}

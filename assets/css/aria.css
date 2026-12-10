@@ -563,7 +563,7 @@ body.woocommerce-checkout .kora-launch__orb { width: 48px; height: 48px; }
 body.woocommerce-cart,
 body.woocommerce-checkout { padding-bottom: 88px; }
 
-/* Checkout where the form reaches the launcher (set by aria-v2.js): Kora steps aside. Kept in
+/* Checkout where the form reaches the launcher (set by aria-v2/panel.js): Kora steps aside. Kept in
    the layout (visibility, not display) so it can be measured again on resize. */
 #kora-launch.kora-launch--aside { visibility: hidden; pointer-events: none; }
 

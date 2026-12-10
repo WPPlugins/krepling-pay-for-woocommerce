@@ -65,6 +65,19 @@ function krepling_request_string($key, $method = 'POST', $default = '')
     return trim(sanitize_text_field((string) $value));
 }
 
+/** The first non-empty POST value among $keys (sanitized, trimmed), or ''. */
+function krepling_first_request_string(array $keys)
+{
+    foreach ($keys as $key) {
+        $value = krepling_request_string($key);
+        if ($value !== '') {
+            return $value;
+        }
+    }
+
+    return '';
+}
+
 function krepling_request_raw_string($key, $method = 'POST', $default = '')
 {
     $value = krepling_request_param($key, $method, $default);

@@ -87,51 +87,6 @@ function krepling_is_valid_password($password)
     return (bool) preg_match('/^(?=.*\d)(?=.*[a-z])(?=.*[!@#$%&*]).{6,}$/', (string) $password);
 }
 
-function krepling_detect_card_type($cardNumber)
-{
-    $cardNumber = preg_replace('/\D+/', '', (string) $cardNumber);
-
-    $patterns = array(
-        'visa' => '/^4\d{12}(\d{3})?$/',
-        'mastercard' => '/^(5[1-5]\d{14}|2(2(2[1-9]|[3-9]\d)|[3-6]\d{2}|7([01]\d|20))\d{12})$/',
-        'discover' => '/^6(?:011|5\d{2})\d{12}$/',
-        'amex' => '/^3[47]\d{13}$/',
-        'diners' => '/^3(?:0[0-5]|[68]\d)\d{11}$/',
-        'jcb' => '/^(?:2131|1800|35\d{3})\d{11}$/',
-    );
-
-    foreach ($patterns as $type => $pattern) {
-        if (preg_match($pattern, $cardNumber)) {
-            return $type;
-        }
-    }
-
-    return '';
-}
-
-function krepling_passes_luhn($cardNumber)
-{
-    $cardNumber = preg_replace('/\D+/', '', (string) $cardNumber);
-    $sum = 0;
-    $alt = false;
-
-    for ($i = strlen($cardNumber) - 1; $i >= 0; $i--) {
-        $digit = (int) $cardNumber[$i];
-
-        if ($alt) {
-            $digit *= 2;
-            if ($digit > 9) {
-                $digit -= 9;
-            }
-        }
-
-        $sum += $digit;
-        $alt = !$alt;
-    }
-
-    return $cardNumber !== '' && $sum % 10 === 0;
-}
-
 function krepling_is_valid_expiry_parts($monthValue, $yearValue)
 {
     $monthValue = preg_replace('/\D+/', '', trim((string) $monthValue));
@@ -171,18 +126,6 @@ function krepling_is_valid_expiry_parts($monthValue, $yearValue)
     return true;
 }
 
-function krepling_is_valid_expiry($expiry)
-{
-    $expiry = trim((string) $expiry);
-    $matches = array();
-
-    if (!preg_match('/^(\d{2})(?:\/)?(\d{2}|\d{4})$/', $expiry, $matches)) {
-        return false;
-    }
-
-    return krepling_is_valid_expiry_parts($matches[1], $matches[2]);
-}
-
 function krepling_validate_address_payload($address, $label = 'shipping', $extra = array())
 {
     $prefix = strtolower((string) $label) === 'billing' ? 'billing' : 'shipping';
@@ -210,43 +153,43 @@ function krepling_validate_address_payload($address, $label = 'shipping', $extra
     return $address;
 }
 
-function krepling_validate_card_payload($cardNumber, $expiry, $cvv, $cardHolderName, $providedCardType = '', $extra = array())
+/**
+ * A newly entered card, as the hosted-fields iframe tokenized it (KRPL-564).
+ *
+ * The merchant page never holds the card number or security code: the browser posts
+ * only the token identifiers plus brand, last 4 and expiry month/year. Fails (422)
+ * when the identifiers are missing; there is no raw-card fallback.
+ *
+ * @return array{last4:string,expiry:string,card_holder_name:string,card_type:string,payment_method_id:string,customer_id:string}
+ */
+function krepling_validate_hosted_card_payload($cardHolderName, $extra = array())
 {
-    $normalizedNumber = preg_replace('/\D+/', '', (string) $cardNumber);
-    $normalizedCvv = preg_replace('/\D+/', '', (string) $cvv);
-    $providedCardType = sanitize_key((string) $providedCardType);
+    $paymentMethodId = krepling_first_request_string(array('payment_method_id', 'paymentMethodId', 'krepling_payment_method_id'));
+    $customerId = krepling_first_request_string(array('customer_id', 'customerId', 'krepling_customer_id'));
+    $cardType = sanitize_key(krepling_first_request_string(array('card_brand', 'payment_card_type', 'paymentCardType', 'card_type')));
+    $last4 = substr(preg_replace('/\D+/', '', krepling_first_request_string(array('card_last4'))), -4);
+    $expiryMonth = preg_replace('/\D+/', '', krepling_first_request_string(array('card_expiry_month')));
+    $expiryYear = preg_replace('/\D+/', '', krepling_first_request_string(array('card_expiry_year')));
 
-    if ($normalizedNumber === '') {
-        krepling_validation_error('Enter a valid card number', $extra);
+    if ($paymentMethodId === '' || $customerId === '') {
+        krepling_validation_error(krepling_card_data_rejected_message(), $extra);
     }
 
-    if (!krepling_is_valid_expiry($expiry)) {
+    if (!krepling_is_valid_expiry_parts($expiryMonth, $expiryYear)) {
         krepling_validation_error('Enter a valid expiration date', $extra);
-    }
-
-    if (!preg_match('/^\d{3,4}$/', $normalizedCvv)) {
-        krepling_validation_error('Enter a valid CVV or security code', $extra);
     }
 
     if (!krepling_is_valid_name($cardHolderName)) {
         krepling_validation_error("Enter your name exactly as it's written on your card", $extra);
     }
 
-    $detectedCardType = krepling_detect_card_type($normalizedNumber);
-    if ($detectedCardType === '' || !krepling_passes_luhn($normalizedNumber)) {
-        krepling_validation_error('We accept only: Visa, American Express, MasterCard, Discover, JCB, Diners Club.', $extra);
-    }
-
-    if ($providedCardType !== '' && $providedCardType !== $detectedCardType) {
-        krepling_validation_error('We accept only: Visa, American Express, MasterCard, Discover, JCB, Diners Club.', $extra);
-    }
-
     return array(
-        'number' => $normalizedNumber,
-        'expiry' => trim((string) $expiry),
-        'cvv' => $normalizedCvv,
+        'last4' => $last4,
+        'expiry' => str_pad(substr($expiryMonth, -2), 2, '0', STR_PAD_LEFT) . '/' . substr($expiryYear, -2),
         'card_holder_name' => trim((string) $cardHolderName),
-        'card_type' => $detectedCardType,
+        'card_type' => $cardType,
+        'payment_method_id' => $paymentMethodId,
+        'customer_id' => $customerId,
     );
 }
 

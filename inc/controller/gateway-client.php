@@ -34,7 +34,7 @@ function krepling_gateway_public_request($method, $path, array $payload = array(
         krepling_log_temporary_otp_gateway_response($requestMethod, $url, $response);
     }
 
-    return $response;
+    return krepling_normalize_transport_error($response, 'gateway ' . $requestMethod . ' /' . ltrim((string) $path, '/'));
 }
 
 function krepling_gateway_authenticated_request($method, $path, $bearerToken, array $payload = array())
@@ -78,7 +78,7 @@ function krepling_gateway_authenticated_request($method, $path, $bearerToken, ar
         krepling_log_temporary_otp_gateway_response($requestMethod, $url, $response);
     }
 
-    return $response;
+    return krepling_normalize_transport_error($response, 'gateway ' . $requestMethod . ' /' . ltrim((string) $path, '/'));
 }
 
 function krepling_gateway_parse_response($response, $defaultMessage = 'Gateway request failed.')

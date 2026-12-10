@@ -55,6 +55,13 @@ $rememberedAuthEmail = isset($auth['remembered_email'])
     ? sanitize_email((string) $auth['remembered_email'])
     : '';
 $isAuthenticated = !empty($auth['is_authenticated']);
+// Store (WordPress / WooCommerce) account emails while the shopper is signed in to the
+// store but not to Krepling (KRPL-783). WooCommerce saves the order to that account, so
+// "Guest checkout" would be misleading: show who they're signed in as instead.
+$storeAccountEmails = (!$isAuthenticated && !empty($auth['store_account_emails']) && is_array($auth['store_account_emails']))
+    ? array_values(array_filter(array_map('strval', $auth['store_account_emails'])))
+    : [];
+$isStoreAccountShopper = !empty($storeAccountEmails);
 $hasAuthenticatedHeader = !empty($auth['is_authenticated']) && !empty($auth['login_email']);
 $hasSettingsSurface = $isAuthenticated && !empty($wallet);
 $guestFullName = trim(implode(' ', array_filter([
@@ -617,7 +624,17 @@ if ($kpSuggestionsEnabled && function_exists('wc_get_products')) {
             </div>
         <?php endif; ?>
 
-        <?php if (!$isAuthenticated) : ?>
+        <?php if ($isStoreAccountShopper) : ?>
+            <p class="kp-legacy-checkout__store-account-note" data-kp-store-account-note>
+                <?php
+                printf(
+                    /* translators: %s: email address of the shopper's store account */
+                    esc_html__('You’re signed in to this store as %s. This order will be saved to your account.', 'krepling-pay-for-woocommerce'),
+                    '<strong>' . esc_html($storeAccountEmails[0]) . '</strong>'
+                );
+                ?>
+            </p>
+        <?php elseif (!$isAuthenticated) : ?>
             <div class="kp-legacy-checkout__authtabs" data-kp-checkout-tabs role="tablist" aria-label="<?php esc_attr_e('Checkout method', 'krepling-pay-for-woocommerce'); ?>">
                 <button type="button" class="kp-legacy-checkout__authtab" data-kp-checkout-tab-btn="signin" role="tab" aria-selected="false">
                     <?php esc_html_e('Sign in', 'krepling-pay-for-woocommerce'); ?>
@@ -1745,7 +1762,9 @@ if ($kpSuggestionsEnabled && function_exists('wc_get_products')) {
                                 echo esc_html__('Enter your card below for this subscription. Saved cards can\'t be used for subscription orders yet.', 'krepling-pay-for-woocommerce');
                             } else {
                                 echo $showSavedPaymentMethods
-                                ? esc_html__('Authenticated sessions can use a saved card or switch to a securely tokenized new card.', 'krepling-pay-for-woocommerce')
+                                ? ($isAuthenticated
+                                    ? esc_html__('Authenticated sessions can use a saved card or switch to a securely tokenized new card.', 'krepling-pay-for-woocommerce')
+                                    : esc_html__('Pay with a card saved on your account, or add a new card.', 'krepling-pay-for-woocommerce'))
                                 : esc_html__('Use secure hosted card fields to enter a new card for this checkout.', 'krepling-pay-for-woocommerce');
                             }
                             ?>
@@ -1842,6 +1861,8 @@ if ($kpSuggestionsEnabled && function_exists('wc_get_products')) {
                                                 data-kp-card-expiry="<?php echo esc_attr((string) ($paymentMethod['expiry_date'] ?? '')); ?>"
                                                 data-kp-card-last4="<?php echo esc_attr((string) ($paymentMethod['last4'] ?? '')); ?>"
                                                 data-kp-supports-saved-method-charge="<?php echo !empty($paymentMethod['supports_saved_method_charge']) ? '1' : '0'; ?>"
+                                                data-kp-card-source="<?php echo esc_attr(($paymentMethod['source'] ?? '') === 'store' ? 'store' : 'krepling'); ?>"
+                                                <?php if (($paymentMethod['source'] ?? '') === 'store') : ?>data-kp-wc-token-id="<?php echo esc_attr((string) absint($paymentMethod['wc_token_id'] ?? 0)); ?>"<?php endif; ?>
                                                 aria-pressed="<?php echo !empty($paymentMethod['is_default']) ? 'true' : 'false'; ?>"
                                             >
                                                 <?php
@@ -1932,6 +1953,8 @@ if ($kpSuggestionsEnabled && function_exists('wc_get_products')) {
                                                 </span>
                                             </button>
 
+                                            <?php /* Store cards (My account → Payment methods) are removed from the account page, not here. */ ?>
+                                            <?php if (($paymentMethod['source'] ?? '') !== 'store') : ?>
                                             <div class="kp-legacy-checkout__saved-card-actions">
                                                 <button
                                                     type="button"
@@ -1946,6 +1969,7 @@ if ($kpSuggestionsEnabled && function_exists('wc_get_products')) {
                                                     </svg>
                                                 </button>
                                             </div>
+                                            <?php endif; ?>
                                         </article>
                                     <?php endforeach; ?>
                                     <?php if ($canUseHostedFields) : ?>
@@ -1980,7 +2004,6 @@ if ($kpSuggestionsEnabled && function_exists('wc_get_products')) {
                                     echo krepling_get_guest_card_fields_markup([
                                         'context' => 'legacy',
                                         'title' => $showSavedPaymentMethods ? '' : __('New card', 'krepling-pay-for-woocommerce'),
-                                        'hosted_fields' => true,
                                     ]);
                                     ?>
                                 </div>

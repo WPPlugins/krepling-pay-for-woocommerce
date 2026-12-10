@@ -849,6 +849,11 @@ body.admin-bar .kp-legacy-checkout {
 }
 
 .kp-legacy-checkout__section--summary {
+  /* Scrolls with the panel. layout.css pins it (`position: sticky`, >=901px) for a
+   * two-column grid, but this panel is one column in its own scrolling sheet, so the
+   * pinned summary had the email field and the rest of the form scroll through it
+   * (KRPL-787: order-pay / change payment method page). Same as the drawer and Inline. */
+  position: static;
   margin-bottom: 21px;
 }
 

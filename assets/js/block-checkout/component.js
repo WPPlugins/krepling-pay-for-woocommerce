@@ -152,9 +152,6 @@
         };
 
         [
-            '#card',
-            '#cardvalidityDateId',
-            '#txtcvvNumberId',
             '#card_holder_name',
             '[data-krepling-token-button]',
         ].forEach(function (selector) {
@@ -235,48 +232,7 @@
         );
     }
 
-    function getGuestCardPaymentData(root) {
-        var hostedFields = namespace.hostedFields || {};
-        var state;
-        var cardNumber;
-        var expiry;
-        var cvv;
-        var cardHolderName;
-        var cardType;
-
-        if (hostedFields.isCheckoutRoot && hostedFields.isCheckoutRoot(root)) {
-            state = hostedFields.getState ? hostedFields.getState(root) : null;
-
-            return state ? state.lastTokenizedPaymentData : null;
-        }
-
-        cardNumber = namespace.getDigitsOnly(namespace.getTrimmedValue(root, '#card'));
-        expiry = namespace.getTrimmedValue(root, '#cardvalidityDateId');
-        cvv = namespace.getDigitsOnly(namespace.getTrimmedValue(root, '#txtcvvNumberId'));
-        cardHolderName = namespace.getTrimmedValue(root, '#card_holder_name');
-        cardType = namespace.validation && namespace.validation.detectCompleteCardType
-            ? namespace.validation.detectCompleteCardType(cardNumber)
-            : '';
-
-        if (!cardNumber || !expiry || !cvv || !cardHolderName) {
-            return null;
-        }
-
-        return {
-            krepling_action: 'wcBlockPayment',
-            payment_source: 'new_card',
-            krepling_customer_card_num: cardNumber,
-            krepling_customer_card_expiry: expiry,
-            krepling_customer_card_cvv: cvv,
-            krepling_customer_card_name: cardHolderName,
-            card_number: cardNumber,
-            card_validity_date: expiry,
-            card_cvv_number: cvv,
-            card_holder_name: cardHolderName,
-            payment_card_type: cardType,
-        };
-    }
-
+    // Card entry is hosted fields only (KRPL-564): the page holds the token, never card data.
     function prepareBlockPaymentMethodData(root, setCheckoutReadiness) {
         var hostedFields = namespace.hostedFields || {};
 
@@ -288,7 +244,8 @@
             return hostedFields.tokenize(root, setCheckoutReadiness);
         }
 
-        return Promise.resolve(getGuestCardPaymentData(root));
+        // No hosted fields (misconfigured or SDK blocked): fail closed, no raw-card fallback.
+        return Promise.reject(new Error(window.KreplingHostedFieldsProtocol.UNAVAILABLE_MESSAGE));
     }
 
     function evaluateKreplingCheckoutReadiness(root, options) {
@@ -910,9 +867,6 @@
             function () {
                 var root = contentRef.current;
                 var selectors = [
-                    '#card',
-                    '#cardvalidityDateId',
-                    '#txtcvvNumberId',
                     '#card_holder_name',
                 ];
                 var listeners = [];

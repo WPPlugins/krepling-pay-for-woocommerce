@@ -4,7 +4,7 @@ Tags: payments, checkout, woocommerce, subscriptions, wallet
 Requires at least: 6.5
 Tested up to: 7.0
 Requires PHP: 8.0
-Stable tag: 1.3.10
+Stable tag: 1.3.11
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 Requires WooCommerce: 8.2
@@ -174,6 +174,14 @@ Deactivate and delete the plugin from the WordPress Plugins page.
 
 == Changelog ==
 
+= 1.3.11 =
+
+* Kora: the new storefront design (launcher, panel, Start, messages, composer), and the QR code and Paid in the chat; Kora answers aloud only when the shopper last spoke to her
+* Kora: the checkout cue's currency, cart reads on stores in a subfolder or with plain permalinks, and pages with blocked storage are fixed
+* Kora: the widget is split into parts and locked once it starts, so other scripts on the page can't change it
+* Checkout: updated secure card fields for card payments
+* Checkout: clearer message when a card is declined in the drawer checkout
+
 = 1.3.10 =
 
 * Refunds: refund Krepling orders from WooCommerce (Refund via Krepling Pay); the money goes back to the shopper's card and the refund shows in the merchant portal
@@ -256,6 +264,9 @@ Deactivate and delete the plugin from the WordPress Plugins page.
 * Initial release
 
 == Upgrade Notice ==
+
+= 1.3.11 =
+Updated card fields at checkout, and Kora's new storefront design.
 
 = 1.3.7 =
 Cleaner card fields and error messages at checkout.

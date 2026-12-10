@@ -187,7 +187,7 @@ if (!function_exists('krepling_subscriptions_process_payment')) {
 
             if ($postedPaymentToken instanceof WC_Payment_Token) {
                 $recurringMeta = krepling_subscriptions_process_posted_wc_payment_token($order, $postedPaymentToken);
-            } elseif ($auth && krepling_subscriptions_post_value('krepling_customer_card_num') !== '') {
+            } elseif ($auth && krepling_subscriptions_request_has_new_card_token()) {
                 $recurringMeta = krepling_subscriptions_process_authenticated_new_card($order, $auth);
             } else {
                 $recurringMeta = krepling_subscriptions_process_guest_checkout($order);
@@ -212,7 +212,7 @@ if (!function_exists('krepling_subscriptions_process_payment')) {
 
         if ($postedPaymentToken instanceof WC_Payment_Token) {
             throw new Exception(esc_html(krepling_subscriptions_wc_payment_token_checkout_message()));
-        } elseif ($auth && krepling_subscriptions_post_value('krepling_customer_card_num') !== '') {
+        } elseif ($auth && krepling_subscriptions_request_has_new_card_token()) {
             $recurringMeta = krepling_subscriptions_process_authenticated_new_card($order, $auth);
         } else {
             $recurringMeta = krepling_subscriptions_process_guest_checkout($order);

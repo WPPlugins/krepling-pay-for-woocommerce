@@ -5,21 +5,18 @@ defined('ABSPATH') || exit;
 
 $krepling_card_context = isset($args['context']) ? sanitize_key((string) $args['context']) : 'legacy';
 $krepling_card_title = isset($args['title']) ? trim((string) $args['title']) : '';
-$krepling_use_hosted_fields = !empty($args['hosted_fields']);
+// Card entry is always the Krepling hosted-field iframes (KRPL-564): this page never
+// renders an input for the card number, expiry or security code.
 $krepling_card_classes = 'krepling-guest-card-fields';
 $krepling_card_classes .= 'blocks' === $krepling_card_context
     ? ' krepling-guest-card-fields--blocks'
     : ' krepling-guest-card-fields--legacy';
-if ($krepling_use_hosted_fields) {
-    $krepling_card_classes .= ' krepling-guest-card-fields--hosted';
-}
+$krepling_card_classes .= ' krepling-guest-card-fields--hosted';
 ?>
 <div
     id="card_holder_group"
     class="<?php echo esc_attr($krepling_card_classes); ?>"
-    <?php if ($krepling_use_hosted_fields) : ?>
-        data-krepling-hosted-fields="1"
-    <?php endif; ?>
+    data-krepling-hosted-fields="1"
 >
     <?php if ('' !== $krepling_card_title) : ?>
         <h3 class="krepling-login-form__title krepling-guest-card-fields__title"><?php echo  esc_html($krepling_card_title); ?></h3>
@@ -27,7 +24,6 @@ if ($krepling_use_hosted_fields) {
     <div class="card-information">
         <div class="card-info-1">
             <div class="kp-cardfield-mount">
-            <?php if ($krepling_use_hosted_fields) : ?>
                 <div class="card_label-1">
                     <span class="card_number krepling-hosted-field__label"><?php esc_html_e('Card Number', 'krepling-pay-for-woocommerce'); ?></span>
                 </div>
@@ -36,12 +32,6 @@ if ($krepling_use_hosted_fields) {
                     class="krepling-hosted-field__mount krepling-hosted-field__mount--card-number"
                     data-krepling-hosted-field="cardNumber"
                 ></div>
-            <?php else : ?>
-                <div class="card_label-1">
-                    <label for="card" class="card_number">Card Number</label>
-                </div>
-                <input type="tel" class="form-control card-input" id="card" name="krepling_customer_card_num" maxlength="19" placeholder="1234 1234 1234 1234" autocomplete="off">
-            <?php endif; ?>
             <div id="cardlogo" class="unkown">
                 <svg width="32" height="21" viewBox="0 0 32 21" fill="none" xmlns="http://www.w3.org/2000/svg">
                     <path d="M0 7H31.56V18.51C31.56 19.8852 30.4452 21 29.07 21H2.49C1.11481 21 0 19.8852 0 18.51V7Z" fill="#BBBBBB"/>
@@ -54,7 +44,6 @@ if ($krepling_use_hosted_fields) {
             <span class="kp-legacy-checkout__error kp-legacy-checkout__field-error" data-kp-field-error="cardNumber" hidden></span>
         </div>
         <div class="card-info-2">
-            <?php if ($krepling_use_hosted_fields) : ?>
                 <span class="card_number krepling-hosted-field__label"><?php esc_html_e('Expiration Date', 'krepling-pay-for-woocommerce'); ?></span>
                 <div
                     id="krepling-expiry"
@@ -62,24 +51,15 @@ if ($krepling_use_hosted_fields) {
                     data-krepling-hosted-field="expiry"
                 ></div>
                 <span class="kp-legacy-checkout__error kp-legacy-checkout__field-error" data-kp-field-error="expiry" hidden></span>
-            <?php else : ?>
-                <label for="cardvalidityDateId" class="card_number">Expiration Date</label>
-                <input type="tel" maxlength="5" class="form-control numbersOnly" id="cardvalidityDateId" name="krepling_customer_card_expiry" placeholder="MM / YY" autocomplete="off">
-            <?php endif; ?>
         </div>
         <div class="card-info-3">
             <div class="kp-cardfield-mount">
-            <?php if ($krepling_use_hosted_fields) : ?>
                 <span class="card_number krepling-hosted-field__label"><?php esc_html_e('Security Code', 'krepling-pay-for-woocommerce'); ?></span>
                 <div
                     id="krepling-cvv"
                     class="krepling-hosted-field__mount krepling-hosted-field__mount--cvv"
                     data-krepling-hosted-field="cvv"
                 ></div>
-            <?php else : ?>
-                <label for="txtcvvNumberId" class="card_number"> Security Code</label>
-                <input type="tel" class="form-control numbersOnly" id="txtcvvNumberId" name="krepling_customer_card_cvv" maxlength="3" placeholder="000" autocomplete="off">
-            <?php endif; ?>
             <div id="securitylogo" class="unkown">
                 <svg xmlns="http://www.w3.org/2000/svg" width="32" height="31" viewBox="0 0 32 31" fill="none">
                     <path d="M29.0417 0H2.125C0.95625 0 0 0.958064 0 2.12903V19.1613C0 20.3323 0.95625 21.2903 2.125 21.2903H13.8904C14.9246 24.2426 17.7296 26.2581 20.8958 26.2581C22.3763 26.2581 23.7788 25.8323 24.99 25.0232L29.9413 30.289C30.0829 30.4381 30.2671 30.509 30.4583 30.509C30.6354 30.509 30.8054 30.4452 30.9471 30.3174C31.2304 30.0477 31.2446 29.6006 30.9754 29.3168L26.095 24.1219C26.9096 23.3271 27.5329 22.3477 27.9083 21.2832H29.0417C30.2104 21.2832 31.1667 20.3252 31.1667 19.1542V2.12903C31.1667 0.958064 30.2104 0 29.0417 0ZM2.125 1.41935H29.0417C29.4313 1.41935 29.75 1.73871 29.75 2.12903V4.25806H1.41667V2.12903C1.41667 1.73871 1.73542 1.41935 2.125 1.41935ZM29.75 8.51613H1.41667V5.67742H29.75V8.51613ZM15.0875 20.389C14.9458 19.8781 14.875 19.3458 14.875 18.8065C14.875 15.4781 17.5738 12.7742 20.8958 12.7742C24.2179 12.7742 26.9167 15.4781 26.9167 18.8065C26.9167 19.3458 26.8458 19.8781 26.6971 20.3961C26.3713 21.6239 25.6417 22.731 24.6288 23.5329C23.5592 24.3916 22.2629 24.8387 20.8888 24.8387C18.1758 24.8387 15.7888 23.0148 15.0804 20.389H15.0875ZM29.75 19.1613C29.75 19.5516 29.4313 19.871 29.0417 19.871H28.2554C28.2554 19.871 28.2554 19.8497 28.2554 19.8355C28.305 19.4948 28.3333 19.1542 28.3333 18.8065C28.3333 14.6974 24.9971 11.3548 20.8958 11.3548C16.7946 11.3548 13.4583 14.6974 13.4583 18.8065C13.4583 19.1542 13.4867 19.4948 13.5363 19.8355V19.871H2.125C1.73542 19.871 1.41667 19.5516 1.41667 19.1613V9.93548H29.75V19.1613Z" fill="black" fill-opacity="0.55"/>
@@ -97,8 +77,8 @@ if ($krepling_use_hosted_fields) {
     <span id="credit-card-type-text" class="help-inline"></span>
     <span class="hideclass" id="cardDetailsError"></span>
     <div class="card-holder">
-        <label for="card_holder_name" class="card_details_heading">Cardholder Name</label>
-        <input type="text" class="form-control filladdress-input" id="card_holder_name" name="krepling_customer_card_name" placeholder="Full name on card" autocomplete="off" required>
+        <label for="card_holder_name" class="card_details_heading"><?php esc_html_e('Cardholder Name', 'krepling-pay-for-woocommerce'); ?></label>
+        <input type="text" class="form-control filladdress-input" id="card_holder_name" name="krepling_customer_card_name" placeholder="<?php esc_attr_e('Full name on card', 'krepling-pay-for-woocommerce'); ?>" autocomplete="off" required>
         <span class="kp-legacy-checkout__error kp-legacy-checkout__field-error" data-kp-field-error="cardholder" hidden></span>
     </div>
     <span class="hideclass" id="cardHolderNameError"></span>

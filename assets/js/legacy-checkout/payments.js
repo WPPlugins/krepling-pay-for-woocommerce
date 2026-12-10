@@ -124,6 +124,11 @@
       return;
     }
 
+    // A card saved with the store (My account → Payment methods), not on the Krepling account.
+    function isStoreCard(savedCard) {
+      return !!(savedCard && savedCard.source === 'store' && savedCard.wcTokenId);
+    }
+
     function getPaymentReadiness() {
       var currentState = store.getState() || {};
       var viewModel = currentState.viewModel || {};
@@ -139,6 +144,39 @@
       var contactReady;
       var addressReady;
       var readiness;
+
+      if (mode === 'saved' && isStoreCard(selectedSavedCard) && !auth.is_authenticated) {
+        // Paying with a store card as a shopper not signed in to Krepling: the contact,
+        // verification and delivery address are still needed (guest-style); no card fields.
+        contactReady = !contact || typeof contact.isReadyForPayment !== 'function' || contact.isReadyForPayment();
+        signupValidation = !signup || typeof signup.getSubmissionData !== 'function'
+          ? {
+              valid: true
+            }
+          : signup.getSubmissionData();
+        addressReady = !addresses || typeof addresses.isReadyForPayment !== 'function' || addresses.isReadyForPayment();
+
+        readiness = {
+          ready: !!(contactReady && signupValidation.valid && addressReady),
+          reason: !contactReady
+            ? 'contact'
+            : !signupValidation.valid
+              ? 'signup-verification'
+              : !addressReady
+                ? 'address'
+                : '',
+          mode: mode,
+          isBusy: isBusy,
+          contactReady: contactReady,
+          signupValidation: signupValidation,
+          addressReady: addressReady,
+          storeCard: true,
+          selectedSavedCardId: selectedSavedCard.cardId || ''
+        };
+
+        lastReadinessState = readiness;
+        return readiness;
+      }
 
       if (mode === 'saved') {
         readiness = {
@@ -653,7 +691,9 @@
         cardName: selectedButton.getAttribute('data-kp-card-name') || '',
         cardType: selectedButton.getAttribute('data-kp-card-type') || '',
         cardExpiry: selectedButton.getAttribute('data-kp-card-expiry') || '',
-        supportsSavedMethodCharge: selectedButton.getAttribute('data-kp-supports-saved-method-charge') === '1'
+        supportsSavedMethodCharge: selectedButton.getAttribute('data-kp-supports-saved-method-charge') === '1',
+        source: selectedButton.getAttribute('data-kp-card-source') === 'store' ? 'store' : 'krepling',
+        wcTokenId: parseInt(selectedButton.getAttribute('data-kp-wc-token-id') || '0', 10) || 0
       };
 
       // TODO: remove legacy hosted-fields/payment-mode debug logging after iframe card-field validation is stable.
@@ -722,12 +762,22 @@
         return null;
       }
 
+      if (isStoreCard(selectedSavedCard)) {
+        // Only the WooCommerce token id: the server checks it is this customer's card and the
+        // gateway charges the saved payment method.
+        return {
+          payment_source: 'store_saved_card',
+          wc_token_id: String(selectedSavedCard.wcTokenId),
+          card_holder_name: selectedSavedCard.cardName,
+          payment_card_type: selectedSavedCard.cardType
+        };
+      }
+
       paymentData = {
         payment_source: 'saved_card',
         cardIdNum: selectedSavedCard.cardId,
         card_id: selectedSavedCard.cardId,
         cardName: selectedSavedCard.cardName,
-        cardExpDate: selectedSavedCard.cardExpiry || '',
         card_holder_name: selectedSavedCard.cardName,
         payment_card_type: selectedSavedCard.cardType,
         paymentCardType: selectedSavedCard.cardType
@@ -864,6 +914,12 @@
     }
 
     function resolvePaymentRequestAction(mode, auth, checkout) {
+      var selectedSavedCard = (store.getState() || {}).selectedSavedCard || {};
+
+      if (mode === 'saved' && isStoreCard(selectedSavedCard)) {
+        return 'legacyTokenizedPayment';
+      }
+
       if (
         mode === 'saved' &&
         auth &&
@@ -1078,13 +1134,15 @@
       if (authPanel) {
         authMode = authPanel.getAttribute('data-kp-auth-mode') || 'signin';
       }
-      var signinPrompt = (!isAuthed && mode !== 'saved' && checkoutTab === 'signin')
+      var storeCardGuest = mode === 'saved' && !isAuthed && isStoreCard((store.getState() || {}).selectedSavedCard);
+      var guestChecks = mode !== 'saved' || storeCardGuest;
+      var signinPrompt = (!isAuthed && guestChecks && checkoutTab === 'signin')
         ? (authMode === 'create'
           ? 'Please create an account before you pay the order, or you can pay as a guest.'
           : 'Please login before you pay the order, or you can pay as a guest.')
         : '';
 
-      if (mode !== 'saved' && !signinPrompt) {
+      if (guestChecks && !signinPrompt) {
         // Full name (contact) — the contact module shows its own message but does
         // NOT put the red border on the input, so mark it here too.
         if (!isAuthed && contact && typeof contact.getSubmissionData === 'function') {
@@ -1180,7 +1238,7 @@
         // (The card iframes don't expose the typed value, so the reference's
         // dynamic "you've entered N digits" text is replaced with a static
         // equivalent.)
-        if (hostedFields && typeof hostedFields.getFieldValidity === 'function') {
+        if (mode !== 'saved' && hostedFields && typeof hostedFields.getFieldValidity === 'function') {
           var fieldValidity = hostedFields.getFieldValidity();
           var cardFieldDefs = [
             { key: 'cardNumber', selector: '#krepling-card-number', state: fieldValidity.cardNumber, label: 'Card number', emptyMsg: 'Enter the long number printed across the front of your card.', invalidMsg: 'This looks unfinished — enter the full card number printed on the front of your card.' },

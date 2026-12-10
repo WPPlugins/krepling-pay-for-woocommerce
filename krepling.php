@@ -3,7 +3,7 @@
  * Plugin Name: Krepling Pay for WooCommerce
  * Plugin URI: https://krepling.com/
  * Description: Enable fast and secure transactions with Krepling's customer friendly checkout. Store payment information safely for card-not-present transactions.
- * Version: 1.3.10
+ * Version: 1.3.11
  * Author: Krepling
  * License: GPLv2 or later
  * License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -21,7 +21,7 @@
 defined('ABSPATH') || exit;
 
 if (!defined('KREPLING_PLUGIN_VERSION')) {
-    define('KREPLING_PLUGIN_VERSION', '1.3.10');
+    define('KREPLING_PLUGIN_VERSION', '1.3.11');
 }
 
 if (!defined('KREPLING_PLUGIN_FILE')) {
@@ -37,6 +37,8 @@ if (!defined('KREPLING_PLUGIN_URL')) {
 }
 
 require_once KREPLING_PLUGIN_DIR . 'inc/runtime-config.php';
+require_once KREPLING_PLUGIN_DIR . 'inc/transport-errors.php';
+require_once KREPLING_PLUGIN_DIR . 'inc/card-data-guard.php';
 
 if (!function_exists('krepling_is_woocommerce_available')) {
     function krepling_is_woocommerce_available()
@@ -67,6 +69,8 @@ if (!function_exists('krepling_load_runtime_dependencies')) {
         require_once KREPLING_PLUGIN_DIR . 'inc/apple-pay.php';
         require_once KREPLING_PLUGIN_DIR . 'inc/krepling-subscriptions.php';
         require_once KREPLING_PLUGIN_DIR . 'inc/refunds.php';
+        require_once KREPLING_PLUGIN_DIR . 'inc/portal-refund-sync.php';
+        require_once KREPLING_PLUGIN_DIR . 'inc/account-payment-methods.php';
         require_once KREPLING_PLUGIN_DIR . 'inc/block-checkout/bootstrap.php';
         require_once KREPLING_PLUGIN_DIR . 'inc/class-krepling-gateway-bootstrap.php';
         require_once KREPLING_PLUGIN_DIR . 'inc/legacy-checkout/bootstrap.php';
@@ -806,7 +810,9 @@ function krepling_get_hosted_fields_iframe_origin()
 
 function krepling_get_hosted_fields_sdk_url()
 {
-    $defaultUrl = krepling_get_hosted_fields_iframe_origin() . '/static/hosted-fields/krepling-hosted-fields-sdk.js';
+    // Hosted fields v2 (KRPL-486/KRPL-559): the card is tokenized inside the iframe
+    // origin and this page only receives the token. v1 paths stay live for older plugins.
+    $defaultUrl = krepling_get_hosted_fields_iframe_origin() . '/static/hosted-fields/v2/krepling-hosted-fields-sdk.js';
     $sdkUrl = apply_filters('krepling_hosted_fields_sdk_url', $defaultUrl);
 
     return esc_url_raw((string) $sdkUrl);
@@ -920,7 +926,7 @@ function krepling_get_frontend_script_data()
             'enabled'                => krepling_is_gateway_frontend_available(),
             'sdk_url'                => krepling_get_hosted_fields_sdk_url(),
             'iframe_origin'          => $hostedFieldsIframeOrigin,
-            'field_url'              => '/hosted-fields/field.html',
+            'field_url'              => '/hosted-fields/v2/field.html',
             'tokenization_url'       => defined('KREPLING_CHECKOUT_TOKENIZE_URL') && KREPLING_CHECKOUT_TOKENIZE_URL
                 ? esc_url_raw((string) KREPLING_CHECKOUT_TOKENIZE_URL)
                 : ($servicesBase !== ''
@@ -936,6 +942,10 @@ function krepling_get_frontend_script_data()
 
 function krepling_ajax_dispatch_bridge()
 {
+    // KRPL-564: card numbers / security codes are only entered in the hosted fields;
+    // refuse any action that carries one before it is read or logged.
+    krepling_reject_card_data_in_ajax_request('krepling_dispatch');
+
     require_once KREPLING_PLUGIN_DIR . 'inc/controller/bootstrap.php';
     require_once KREPLING_PLUGIN_DIR . 'inc/controller/legacy-api.php';
     require_once KREPLING_PLUGIN_DIR . 'inc/controller/actions/migrated.php';
@@ -1555,7 +1565,6 @@ function krepling_get_guest_card_fields_markup(array $args = [])
     $defaults = [
         'context' => 'legacy',
         'title' => '',
-        'hosted_fields' => false,
     ];
     $args = wp_parse_args($args, $defaults);
 
@@ -1594,6 +1603,12 @@ function krepling_get_block_checkout_fields_markup(array $args = [])
  * This action hook activate your payment gateway
  */
 register_activation_hook(KREPLING_PLUGIN_FILE, 'krepling_method_activate');
+register_deactivation_hook(KREPLING_PLUGIN_FILE, function () {
+    // KRPL-809: stop the 15-minute portal refund check while the plugin is off.
+    if (function_exists('wp_clear_scheduled_hook')) {
+        wp_clear_scheduled_hook('krepling_portal_refund_sync');
+    }
+});
 
 function krepling_method_activate()
 {

@@ -1,0 +1,329 @@
+/*
+ * Kora storefront widget — the December 2026 design, part 2: the states the panel goes through
+ * (status colours, and the overlays the conversation brings up). Part 1 is kora-panel.css.
+ */
+
+/* Status dot: green when ready, purple while busy (listening, thinking, waiting), red on a problem.
+   aria-v2/panel.js sets data-tone on the panel with the status text. */
+#kora-panel[data-tone="busy"] .kora-state__dot { background: var(--kora-purple); }
+#kora-panel[data-tone="problem"] .kora-state__dot { background: var(--kora-red); }
+
+/* ── Listening: the mic becomes the orb, with rings rippling out while the shopper talks ── */
+#kora-panel .kora-composer.is-listening .kora-composer__btns { width: 36px; height: 36px; }
+#kora-panel .kora-composer.is-listening .kora-mic {
+  border: 0;
+  border-radius: 50%;
+  background: var(--kora-orb);
+  box-shadow: 0 4px 12px rgba(142, 0, 233, 0.35);
+  animation: koraBreathe 2.4s ease-in-out infinite;
+}
+#kora-panel .kora-composer.is-listening .kora-mic > svg { opacity: 0; }
+.kora-mic__rings { display: none; position: absolute; inset: 0; pointer-events: none; }
+.kora-composer.is-listening .kora-mic__rings { display: block; }
+/* One ring every 0.8s, each fading out over 2.4s. */
+.kora-mic__rings i {
+  position: absolute;
+  inset: 0;
+  border: 1px solid #C072F3;
+  border-radius: 50%;
+  opacity: 0;
+  animation: koraRipple 2.4s ease-out infinite;
+}
+.kora-mic__rings i:nth-child(2) { animation-delay: 0.8s; }
+.kora-mic__rings i:nth-child(3) { animation-delay: 1.6s; }
+@keyframes koraRipple {
+  0%   { transform: scale(1); opacity: 0.9; border-color: #C072F3; }
+  100% { transform: scale(1.6); opacity: 0; border-color: #DFB7F8; }
+}
+@keyframes koraBreathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.04); } }
+/* The shopper's words while they're still being heard. */
+.kora-msg--live { color: #404044; }
+.kora-msg--live::after { content: '…'; }
+
+/* ── Thinking: three dots bouncing in turn, and a line that changes every 2s ── */
+.kora-thinking__body { display: flex; align-items: center; gap: 9px; min-height: 24px; margin-top: -3px; }
+.kora-thinking__dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 11px;
+  background: #FAFAFD;
+  border-radius: 12px;
+}
+.kora-thinking__dots i { width: 6px; height: 6px; border-radius: 50%; background: #717178; animation: koraDot 1s ease-in-out infinite; }
+.kora-thinking__dots i:nth-child(2) { background: #A8A8AC; animation-delay: 0.15s; }
+.kora-thinking__dots i:nth-child(3) { background: #D1D1D5; animation-delay: 0.3s; }
+@keyframes koraDot { 0%, 60%, 100% { transform: translateY(0); } 30% { transform: translateY(-3px); } }
+.kora-thinking__line { font-size: 13px; line-height: 16px; color: var(--kora-text-2); }
+
+/* ── Cards: what went wrong and the way on (Hit a snag, Offline, Microphone blocked) ── */
+.kora-card {
+  display: flex;
+  gap: 12px;
+  padding: 12px;
+  background: #fff;
+  border: 1px solid var(--kora-border);
+  border-radius: 12px;
+}
+.kora-card__icon { display: grid; place-items: center; flex-shrink: 0; width: 32px; height: 32px; border-radius: 8px; }
+.kora-card--error .kora-card__icon { background: #FFEDEA; color: #8A0215; }
+.kora-card--warning .kora-card__icon { background: #FEF1D7; color: var(--kora-text); }
+.kora-card__body { min-width: 0; }
+.kora-card__title { margin: 0; font-size: 14px; font-weight: 500; line-height: 16px; color: var(--kora-text); }
+.kora-card__text { margin: 4px 0 0; font-size: 13px; line-height: 16px; color: var(--kora-text-2); }
+#kora-panel .kora-card__link {
+  display: block;
+  margin-top: 2px;
+  padding: 0;
+  background: none;
+  border: 0;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 16px;
+  color: var(--kora-purple);
+  cursor: pointer;
+}
+#kora-panel .kora-card__link:focus-visible { outline: 2px solid var(--kora-purple); outline-offset: 2px; border-radius: 2px; }
+/* Microphone blocked: the mic greys out (a tap asks for it again), and the field gets one soft highlight to show typing works. */
+#kora-panel .kora-mic.is-blocked { border-color: #F4F4F6; color: #A0A0A2; }
+#kora-panel .kora-input.kora-pulse { animation: koraPulse 1.2s ease-out; }
+@keyframes koraPulse {
+  30%  { border-color: var(--kora-purple); box-shadow: 0 0 0 3px var(--kora-ring); }
+  100% { border-color: var(--kora-border); box-shadow: 0 0 0 3px rgba(227, 203, 253, 0); }
+}
+/* Hit a snag: the header orb gives a tiny head-shake, two wiggles in 200ms. */
+.kora-shake { animation: koraShake 200ms ease-in-out; }
+@keyframes koraShake {
+  20%, 60% { transform: translateX(-2px); }
+  40%, 80% { transform: translateX(2px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #kora-panel .kora-composer.is-listening .kora-mic, .kora-mic__rings i, .kora-thinking__dots i { animation: none; }
+  .kora-mic__rings i:first-child { opacity: 0.6; transform: scale(1.15); }
+  #kora-panel .kora-input.kora-pulse, .kora-shake { animation: none; }
+}
+
+/* ── "End this chat?": a scrim over the whole panel (header and composer too) and the dialog in the
+   middle, 24px in from the sides; only asked while Kora is listening ── */
+.kora-confirm {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 24px;
+  background: rgba(17, 17, 23, 0.4);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 150ms ease-in, visibility 0s linear 150ms;
+}
+.kora-confirm.is-open { opacity: 1; visibility: visible; transition: opacity 150ms ease-out, visibility 0s; }
+.kora-confirm__box {
+  width: 100%;
+  background: #fff;
+  border: 1px solid var(--kora-border);
+  border-radius: 12px;
+  transform: scale(0.98);
+  transition: transform 150ms ease-in;
+}
+.kora-confirm.is-open .kora-confirm__box { transform: none; transition: transform 150ms ease-out; }
+.kora-confirm__top { position: relative; padding: 19px 20px 16px; border-bottom: 1px solid var(--kora-rule); }
+/* Room for the X beside the title only; the line under it can run the full width. */
+.kora-confirm__title { margin: 0; padding-right: 36px; font-size: 14px; font-weight: 500; line-height: 17px; color: var(--kora-text); }
+.kora-confirm__text { margin: 4px 0 0; font-size: 13px; line-height: 16px; color: var(--kora-muted); }
+#kora-panel .kora-confirm__x {
+  position: absolute;
+  top: 17px;
+  right: 20px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--kora-text);
+}
+#kora-panel .kora-confirm__x:hover { background: var(--kora-bubble); }
+.kora-confirm__actions { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 20px; }
+#kora-panel .kora-confirm__keep, #kora-panel .kora-confirm__end {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+}
+#kora-panel .kora-confirm__keep { background: #fff; border: 1px solid var(--kora-border); color: var(--kora-text); }
+#kora-panel .kora-confirm__end { background: var(--kora-purple); color: #fff; }
+#kora-panel .kora-confirm button:focus-visible { outline: 2px solid var(--kora-purple); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .kora-confirm, .kora-confirm.is-open, .kora-confirm__box, .kora-confirm.is-open .kora-confirm__box { transition: none; }
+}
+
+/* ── Entrances: each moves once, when it appears ── */
+/* Start, on the first open and a new chat: the greeting word by word, then the chips fade up in turn
+   (chat.js sets each one's delay). */
+.kora-start--intro .kora-word { opacity: 0; animation: koraFadeIn 150ms ease-out forwards; }
+#kora-panel .kora-start--intro .kora-chip { opacity: 0; animation: koraRise 200ms ease-out forwards; }
+/* Listening: words fade in as they're heard. */
+.kora-msg__new { animation: koraFadeIn 150ms ease-out both; }
+/* A sent message moves up into the chat. */
+.kora-msg--user.kora-rise { animation: koraRise 200ms ease-out; }
+@keyframes koraFadeIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes koraRise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+/* Reduce motion: text appears at once. */
+@media (prefers-reduced-motion: reduce) {
+  .kora-start--intro .kora-word, #kora-panel .kora-start--intro .kora-chip { opacity: 1; animation: none; }
+  .kora-msg__new, .kora-msg--user.kora-rise { animation: none; }
+}
+
+/* ── Cart count: a purple badge on the bag's top-right corner, like an app icon, cut out of the bag
+   by a white ring. It grows sideways for bigger numbers (up to "99+"). ── */
+#kora-panel .kora-top__cart-count {
+  position: absolute;
+  top: 3px;
+  left: 17px;
+  box-sizing: border-box;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  background: var(--kora-purple);
+  border-radius: 8px;
+  box-shadow: 0 0 0 2px #fff;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  pointer-events: none;
+}
+#kora-panel .kora-top__cart-count.kora-pop { animation: koraPop 150ms ease-out; }
+@keyframes koraPop { from { transform: scale(0); } to { transform: scale(1); } }
+/* Added to cart: the bag is pinched in at the centre (about 70% width) and springs back, 0.5s.
+   The design calls this pinch a placeholder for now. */
+#kora-panel .kora-top__cart svg.kora-pinch { animation: koraPinch 500ms ease-out; }
+@keyframes koraPinch {
+  30% { transform: scaleX(0.7); }
+  60% { transform: scaleX(1.08); }
+  80% { transform: scaleX(0.97); }
+}
+
+/* ── Toast: dark, dropping in just under the header, gone after 3s ── */
+#kora-panel .kora-feedback {
+  position: absolute;
+  top: 74px;   /* 18px under the 56px header */
+  left: 0;
+  right: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  margin: 0 auto;
+  padding: 8px 12px;
+  background: #111117;
+  border-radius: 8px;
+  color: #fff;
+  font-size: 12px;
+  line-height: 16px;
+  animation: koraToastIn 150ms ease-out both, koraToastOut 150ms ease-in 2850ms both;
+}
+.kora-feedback__icon { display: flex; flex-shrink: 0; }
+#kora-panel .kora-feedback__link {
+  flex-shrink: 0;
+  margin-left: 2px;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: #fff;
+  font-weight: 500;
+  cursor: pointer;
+}
+#kora-panel .kora-feedback__link:focus-visible { outline: 2px solid #fff; outline-offset: 2px; border-radius: 2px; }
+@keyframes koraToastIn  { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+@keyframes koraToastOut { from { opacity: 1; } to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  #kora-panel .kora-feedback { animation: koraToastOut 1ms linear 2999ms both; }
+  #kora-panel .kora-top__cart-count.kora-pop, #kora-panel .kora-top__cart svg.kora-pinch { animation: none; }
+}
+
+/* ── Product cards (Step 2): in Kora's text column, under her words. The photo, or the design's box
+   when there is none; then the name and price. Add to cart and View product under each card. ── */
+.kora-product, .kora-product__actions { grid-column: 2; }
+.kora-product {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+  padding: 8px;
+  background: #fff;
+  border: 1px solid var(--kora-border);
+  border-radius: 8px;
+}
+.kora-product__tile {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 48px;
+  height: 48px;
+  overflow: hidden;
+  background: #FAFAFD;
+  border-radius: 6px;
+  color: var(--kora-text);
+}
+.kora-product__tile img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.kora-product__body { min-width: 0; }
+.kora-product__name {
+  margin: 0;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 17px;
+  color: var(--kora-text);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.kora-product__price { margin: 2px 0 0; font-size: 13px; line-height: 16px; color: var(--kora-text-2); }
+.kora-product__actions { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
+/* The checkout's buttons (kora-panel-pay.css) look the same: primary purple, secondary white with a border,
+   or plain text. */
+#kora-panel .kora-product__add, #kora-panel .kora-product__view, #kora-panel .kora-pay-btn {
+  height: 26px;
+  padding: 0;
+  background: none;
+  border: 0;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 26px;
+  color: var(--kora-text);
+  cursor: pointer;
+}
+#kora-panel .kora-product__add, #kora-panel .kora-pay-btn--primary { padding: 0 12px; background: var(--kora-purple); border-radius: 6px; color: #fff; }
+/* View product, "Pay on my phone", "Pay here instead" and "Get a new code". */
+#kora-panel .kora-product__view, #kora-panel .kora-pay-btn--secondary {
+  padding: 0 12px;
+  background: #fff;
+  border: 1px solid var(--kora-border);
+  border-radius: 6px;
+  line-height: 24px;
+}
+#kora-panel .kora-product__add:focus-visible, #kora-panel .kora-product__view:focus-visible, #kora-panel .kora-pay-btn:focus-visible {
+  outline: 2px solid var(--kora-purple);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+/* Suggestions under Kora's answer line up with the chat's edge, not her text column. "Check out" only
+   while the cart has something in it (cart.js marks the panel); a row of nothing else goes with it. */
+.kora-chips.kora-followups { justify-content: flex-start; }
+#kora-panel:not(.kora-has-cart) .kora-chip--checkout,
+#kora-panel:not(.kora-has-cart) .kora-followups--checkout-only { display: none; }
+/* A card slides up and fades in once its name is said; the suggestions after Kora finishes, in turn.
+   products.js keeps the motion's place across the chat's redraws. */
+.kora-product.kora-rise, #kora-panel .kora-followups .kora-chip.kora-rise { animation: koraRise 200ms ease-out both; }
+@media (prefers-reduced-motion: reduce) {
+  .kora-product.kora-rise, #kora-panel .kora-followups .kora-chip.kora-rise { animation: none; }
+}

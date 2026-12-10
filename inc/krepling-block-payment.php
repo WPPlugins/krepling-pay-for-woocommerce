@@ -38,6 +38,7 @@ if (!function_exists('krepling_wc_block_mask_sensitive')) {
                 if (
                     strpos($lowerKey, 'cardnumber') !== false ||
                     strpos($lowerKey, 'card_number') !== false ||
+                    strpos($lowerKey, 'card_num') !== false ||
                     strpos($lowerKey, 'cvv') !== false ||
                     strpos($lowerKey, 'secret') !== false ||
                     strpos($lowerKey, 'token') !== false ||
@@ -89,98 +90,6 @@ if (!function_exists('krepling_wc_block_payment_is_valid_name')) {
         }
 
         return preg_match("/^[A-Za-z][A-Za-z' -]* [A-Za-z][A-Za-z' -]*$/", (string) $name) === 1;
-    }
-}
-
-if (!function_exists('krepling_wc_block_payment_detect_card_type')) {
-    function krepling_wc_block_payment_detect_card_type($cardNumber)
-    {
-        if (function_exists('krepling_detect_card_type')) {
-            return krepling_detect_card_type($cardNumber);
-        }
-
-        $cardNumber = preg_replace('/\D+/', '', (string) $cardNumber);
-        $patterns = [
-            'visa' => '/^4\d{12}(\d{3})?(\d{3})?$/',
-            'mastercard' => '/^(5[1-5]\d{14}|2(2[2-9]\d{12}|[3-6]\d{13}|7([01]\d{12}|20\d{12})))$/',
-            'discover' => '/^6(?:011|5\d{2})\d{12}$/',
-            'amex' => '/^3[47]\d{13}$/',
-            'diners' => '/^3(?:0[0-5]|[68]\d)\d{11}$/',
-            'jcb' => '/^(?:2131|1800|35\d{3})\d{11}$/',
-        ];
-
-        foreach ($patterns as $type => $pattern) {
-            if (preg_match($pattern, $cardNumber)) {
-                return $type;
-            }
-        }
-
-        return '';
-    }
-}
-
-if (!function_exists('krepling_wc_block_payment_passes_luhn')) {
-    function krepling_wc_block_payment_passes_luhn($cardNumber)
-    {
-        if (function_exists('krepling_passes_luhn')) {
-            return krepling_passes_luhn($cardNumber);
-        }
-
-        $cardNumber = preg_replace('/\D+/', '', (string) $cardNumber);
-        $sum = 0;
-        $alternate = false;
-
-        for ($index = strlen($cardNumber) - 1; $index >= 0; $index--) {
-            $digit = (int) $cardNumber[$index];
-
-            if ($alternate) {
-                $digit *= 2;
-                if ($digit > 9) {
-                    $digit -= 9;
-                }
-            }
-
-            $sum += $digit;
-            $alternate = !$alternate;
-        }
-
-        return $cardNumber !== '' && $sum % 10 === 0;
-    }
-}
-
-if (!function_exists('krepling_wc_block_payment_is_valid_expiry')) {
-    function krepling_wc_block_payment_is_valid_expiry($expiry)
-    {
-        if (function_exists('krepling_is_valid_expiry')) {
-            return krepling_is_valid_expiry($expiry);
-        }
-
-        $expiry = preg_replace('/\s+/', '', trim((string) $expiry));
-        $matches = [];
-
-        if (!preg_match('/^(\d{2})(?:\/)?(\d{2})$/', $expiry, $matches)) {
-            return false;
-        }
-
-        $month = (int) $matches[1];
-        $year = (int) $matches[2];
-        $currentMonth = (int) gmdate('n');
-        $currentYear = (int) gmdate('y');
-        $maxYear = $currentYear + 25;
-
-        if ($month < 1 || $month > 12) {
-            return false;
-        }
-
-        if ($year < $currentYear || $year > $maxYear) {
-            return false;
-        }
-
-        if ($year === $currentYear && $month < $currentMonth) {
-            return false;
-        }
-
-        return true;
     }
 }
 
@@ -349,72 +258,6 @@ if (!function_exists('krepling_wc_block_payment_data_value')) {
     }
 }
 
-if (!function_exists('krepling_wc_block_payment_validate_card_payload')) {
-    function krepling_wc_block_payment_validate_card_payload(array $paymentData)
-    {
-        $cardNumber = preg_replace('/\D+/', '', (string) ($paymentData['card_number'] ?? ''));
-        $expiry = preg_replace('/\s+/', '', trim((string) ($paymentData['card_validity_date'] ?? '')));
-        $cvv = preg_replace('/\D+/', '', (string) ($paymentData['card_cvv_number'] ?? ''));
-        $cardHolderName = trim(
-            sanitize_text_field(
-                (string) krepling_wc_block_payment_data_value(
-                    $paymentData,
-                    ['card_holder_name', 'cardHolderName', 'cardholdername']
-                )
-            )
-        );
-        $providedCardType = sanitize_key(
-            (string) krepling_wc_block_payment_data_value(
-                $paymentData,
-                ['payment_card_type', 'paymentCardType', 'paymentcardtype']
-            )
-        );
-
-        if ($cardNumber === '') {
-            return new WP_Error('krepling_block_payment_invalid_card_number', 'Enter a valid card number', ['status' => 422, 'card_details_status' => 1]);
-        }
-
-        if (!krepling_wc_block_payment_is_valid_expiry($expiry)) {
-            return new WP_Error('krepling_block_payment_invalid_expiry', 'Enter a valid expiration date', ['status' => 422, 'card_details_status' => 1]);
-        }
-
-        if (!preg_match('/^\d{3,4}$/', $cvv)) {
-            return new WP_Error('krepling_block_payment_invalid_cvv', 'Enter a valid CVV or security code', ['status' => 422, 'card_details_status' => 1]);
-        }
-
-        if (!krepling_wc_block_payment_is_valid_name($cardHolderName)) {
-            return new WP_Error('krepling_block_payment_invalid_cardholder', "Enter your name exactly as it's written on your card", ['status' => 422, 'card_details_status' => 1]);
-        }
-
-        $detectedCardType = krepling_wc_block_payment_detect_card_type($cardNumber);
-
-        krepling_wc_block_debug_log('wcBlockPayment validation_summary', [
-            'card_number_length' => strlen($cardNumber),
-            'expiry_present' => $expiry !== '',
-            'cvv_length' => strlen($cvv),
-            'cardholder_present' => $cardHolderName !== '',
-            'provided_card_type' => $providedCardType,
-            'detected_card_type' => $detectedCardType,
-        ]);
-
-        if ($detectedCardType === '' || !krepling_wc_block_payment_passes_luhn($cardNumber)) {
-            return new WP_Error('krepling_block_payment_unsupported_card', 'We accept only: Visa, American Express, MasterCard, Discover, JCB, Diners Club.', ['status' => 422, 'card_details_status' => 0]);
-        }
-
-        if ($providedCardType !== '' && $providedCardType !== $detectedCardType) {
-            return new WP_Error('krepling_block_payment_mismatched_card_type', 'We accept only: Visa, American Express, MasterCard, Discover, JCB, Diners Club.', ['status' => 422, 'card_details_status' => 0]);
-        }
-
-        return [
-            'number' => $cardNumber,
-            'expiry' => $expiry,
-            'cvv' => $cvv,
-            'card_holder_name' => $cardHolderName,
-            'card_type' => $detectedCardType,
-        ];
-    }
-}
-
 if (!function_exists('krepling_wc_block_payment_tokenized_payload')) {
     function krepling_wc_block_payment_tokenized_payload(array $paymentData)
     {
@@ -498,44 +341,6 @@ if (!function_exists('krepling_wc_block_payment_tokenized_payload')) {
             'card_expiry_month' => $expiryMonth,
             'card_expiry_year' => $expiryYear,
         ];
-    }
-}
-
-if (!function_exists('krepling_wc_block_payment_card_type_status')) {
-    function krepling_wc_block_payment_card_type_status($cardType)
-    {
-        $cardType = sanitize_key((string) $cardType);
-        $supportedCardTypes = [
-            'visa',
-            'mastercard',
-            'discover',
-            'amex',
-            'diners',
-            'jcb',
-        ];
-
-        krepling_wc_block_debug_log('wcBlockPayment card_type_local_check', [
-            'card_type' => $cardType,
-            'supported_card_types' => $supportedCardTypes,
-        ]);
-
-        if ($cardType === '' || !in_array($cardType, $supportedCardTypes, true)) {
-            return new WP_Error('krepling_block_payment_card_type_rejected', 'We accept only: Visa, American Express, MasterCard, Discover, JCB, Diners Club.', ['status' => 422, 'card_details_status' => 0]);
-        }
-
-        return 1;
-    }
-}
-
-if (!function_exists('krepling_wc_block_payment_encrypt_value')) {
-    function krepling_wc_block_payment_encrypt_value($plaintext, $merchantId)
-    {
-        $encryptionKey = hash('sha256', (string) $merchantId, true);
-        $ivLength = openssl_cipher_iv_length('AES-256-CBC');
-        $iv = openssl_random_pseudo_bytes($ivLength);
-        $cipherText = openssl_encrypt((string) $plaintext, 'AES-256-CBC', $encryptionKey, OPENSSL_RAW_DATA, $iv);
-
-        return base64_encode($iv . $cipherText);
     }
 }
 
@@ -841,36 +646,6 @@ if (!function_exists('krepling_wc_block_payment_service_payload_base')) {
     }
 }
 
-if (!function_exists('krepling_wc_block_payment_service_payload')) {
-    function krepling_wc_block_payment_service_payload(WC_Order $order, array $validatedCard)
-    {
-        $expiryParts = krepling_wc_block_payment_expiry_parts($validatedCard['expiry']);
-        $basePayload = krepling_wc_block_payment_service_payload_base(
-            $order,
-            (string) ($validatedCard['card_holder_name'] ?? ($validatedCard['card_name'] ?? ''))
-        );
-
-        if (is_wp_error($basePayload)) {
-            return $basePayload;
-        }
-
-        if ($expiryParts['month'] === '' || $expiryParts['year'] === '') {
-            return new WP_Error(
-                'krepling_block_payment_invalid_expiry',
-                'Enter a valid expiration date.',
-                ['status' => 422, 'card_details_status' => 1]
-            );
-        }
-
-        return array_merge($basePayload, [
-            'card_number' => (string) $validatedCard['number'],
-            'expiry_month' => (string) $expiryParts['month'],
-            'expiry_year' => (string) $expiryParts['year'],
-            'cvv' => (string) $validatedCard['cvv'],
-        ]);
-    }
-}
-
 if (!function_exists('krepling_wc_block_payment_tokenized_service_payload')) {
     function krepling_wc_block_payment_tokenized_service_payload(WC_Order $order, array $tokenizedCard)
     {
@@ -1148,235 +923,6 @@ if (!function_exists('krepling_wc_block_payment_saved_method_payload')) {
     }
 }
 
-if (!function_exists('krepling_wc_block_payment_payload')) {
-    function krepling_wc_block_payment_payload(WC_Order $order, array $validatedCard)
-    {
-        $settings = get_option('woocommerce_krepling_settings', []);
-        $merchantId = trim((string) ($settings['merchant_id'] ?? ''));
-        $secretId = trim((string) ($settings['secret_id'] ?? ''));
-
-        if ($merchantId === '' || $secretId === '') {
-            return new WP_Error('krepling_block_payment_not_configured', 'Krepling payment is not configured correctly. Please contact the store administrator.', ['status' => 500, 'card_details_status' => 1]);
-        }
-
-        $email = sanitize_email((string) $order->get_billing_email());
-        $phone = preg_replace('/\D+/', '', (string) $order->get_billing_phone());
-        $countryCode = krepling_wc_block_payment_country_dial_code($order->get_billing_country());
-        $fullName = trim($order->get_billing_first_name() . ' ' . $order->get_billing_last_name());
-        $totals = krepling_wc_block_payment_order_totals($order);
-        $productName = krepling_wc_block_payment_first_product_name($order);
-        $currency = $order->get_currency() ?: get_woocommerce_currency();
-        $currencySymbol = get_woocommerce_currency_symbol($currency);
-        $identifierState = krepling_resolve_account_identifier_state($email, $phone, $countryCode);
-
-        if ($fullName === '') {
-            $fullName = $validatedCard['card_holder_name'];
-        }
-
-        return array_merge([
-            'Id' => 0,
-            'EmailId' => null,
-            'Phone' => null,
-            'CountryCode' => null,
-            'FullName' => $fullName,
-            'CompanyFullName' => '',
-            'CardHolderName' => $validatedCard['card_holder_name'],
-            'CardNumber' => krepling_wc_block_payment_encrypt_value($validatedCard['number'], $merchantId),
-            'CardValidityDate' => krepling_wc_block_payment_encrypt_value($validatedCard['expiry'], $merchantId),
-            'CardCVVNumber' => krepling_wc_block_payment_encrypt_value($validatedCard['cvv'], $merchantId),
-            'Password' => null,
-            'MerchantId' => $merchantId,
-            'SecretKey' => $secretId,
-            'SwitchStatus' => false,
-            'UserName' => null,
-            'Address' => '',
-            'Address2' => '',
-            'Email' => null,
-            'Currency' => $currency,
-            'Amount' => (string) $totals['total'],
-            'IsDefault' => false,
-            'AddressId' => null,
-            'CardType' => $validatedCard['card_type'],
-            'Price' => (float) $totals['total'],
-            'Size' => 0,
-            'ProductName' => $productName,
-            'Quantity' => (int) $totals['quantity'],
-            'CheckoutAddress' => null,
-            'StreetAddress1' => '',
-            'SecondAddress1' => '',
-            'Country1' => '',
-            'StreetAddress2' => '',
-            'SecondAddress2' => '',
-            'Country2' => '',
-            'StreetAddress3' => '',
-            'SecondAddress3' => '',
-            'Country3' => '',
-            'CardHolderFullName' => $validatedCard['card_holder_name'],
-            'SubTotal' => (float) $totals['subtotal'],
-            'Shipping' => (float) $totals['shipping'],
-            'Total' => (float) $totals['total'],
-            'FromLogin' => 'No',
-            'DeliveryAddress1' => '',
-            'DeliveryAddress2' => '',
-            'City' => '',
-            'State' => '',
-            'ZipCode' => '',
-            'Country' => '',
-            'BillingAddress' => false,
-            'BillingAddress1' => '',
-            'BillingAddress2' => '',
-            'BillingZip' => '',
-            'BillingCity' => '',
-            'BillingState' => '',
-            'BillingCountry' => '',
-            'IsPhoneVerified' => false,
-            'IsEmailVerified' => true,
-            'PhoneSetDefault' => false,
-            'EmailSetDefault' => false,
-            'CurrencySymbol' => $currencySymbol,
-        ], krepling_account_identifier_payload_fields($identifierState));
-    }
-}
-
-if (!function_exists('krepling_wc_block_payment_authorization_payload')) {
-    function krepling_wc_block_payment_authorization_payload(WC_Order $order, array $validatedCard)
-    {
-        $settings = get_option('woocommerce_krepling_settings', []);
-        $merchantId = trim((string) ($settings['merchant_id'] ?? ''));
-
-        if ($merchantId === '') {
-            return new WP_Error(
-                'krepling_block_payment_not_configured',
-                'Krepling payment is not configured correctly. Please contact the store administrator.',
-                ['status' => 500, 'card_details_status' => 1]
-            );
-        }
-
-        $deliveryAddress = krepling_wc_block_payment_order_address($order, 'shipping');
-        $billingAddress = krepling_wc_block_payment_order_address($order, 'billing');
-        $totals = krepling_wc_block_payment_order_totals($order);
-        $currency = $order->get_currency() ?: get_woocommerce_currency();
-        $currencySymbol = get_woocommerce_currency_symbol($currency);
-        $email = sanitize_email((string) $order->get_billing_email());
-        $phone = preg_replace('/\D+/', '', (string) $order->get_billing_phone());
-        $countryCode = krepling_wc_block_payment_country_dial_code(
-            $order->get_billing_country() ?: $billingAddress['country']
-        );
-        $fullName = krepling_wc_block_payment_order_full_name($order, $validatedCard);
-
-        if (!is_email($email)) {
-            return new WP_Error(
-                'krepling_block_payment_missing_email',
-                'Enter a valid email address.',
-                ['status' => 422, 'card_details_status' => 1]
-            );
-        }
-
-        if ($fullName === '') {
-            return new WP_Error(
-                'krepling_block_payment_missing_name',
-                'Enter your full name.',
-                ['status' => 422, 'card_details_status' => 1]
-            );
-        }
-
-        if (
-            $deliveryAddress['address1'] === '' ||
-            $deliveryAddress['city'] === '' ||
-            $deliveryAddress['postcode'] === '' ||
-            $deliveryAddress['country'] === '' ||
-            $deliveryAddress['region'] === ''
-        ) {
-            return new WP_Error(
-                'krepling_block_payment_missing_address',
-                'Enter a complete address before placing the order.',
-                ['status' => 422, 'card_details_status' => 1]
-            );
-        }
-
-        if ($phone === '') {
-            return new WP_Error(
-                'krepling_block_payment_missing_phone',
-                'Enter a valid phone number.',
-                ['status' => 422, 'card_details_status' => 1]
-            );
-        }
-
-        $cardHolderName = preg_split('/\s+/', trim((string) $validatedCard['card_holder_name']), 2);
-
-        $eCom = [];
-        if ($validatedCard['cvv'] !== '') {
-            $eCom['cvc2'] = krepling_wc_block_payment_encrypt_value($validatedCard['cvv'], $merchantId);
-        }
-
-        return [
-            'data' => [
-                'id' => null,
-                'type' => 'authorisations',
-                'attributes' => [
-                    'amount' => [
-                        'currency' => $currency,
-                        'value' => $totals['total'],
-                        'symbol' => $currencySymbol,
-                    ],
-                    'transactionDate' => gmdate('Y-m-d\TH:i:s\Z'),
-                    'expiryDate' => krepling_wc_block_payment_encrypt_value($validatedCard['expiry'], $merchantId),
-                    'transactionType' => '00',
-                    'externalReference' => 'US123550023',
-                    // Do not send placeholder 3DS fields on the legacy authorisation path.
-                    'eCom' => $eCom,
-                    'pos' => ['posCondition' => '59'],
-                    'messageTypeId' => '0200',
-                    'cardNumber' => krepling_wc_block_payment_encrypt_value($validatedCard['number'], $merchantId),
-                    'avs' => [
-                        'postCode' => $deliveryAddress['postcode'],
-                        'streetAddress' => $deliveryAddress['address1'],
-                    ],
-                    'CardHolderFirstName' => $cardHolderName[0] ?? '',
-                    'CardHolderLastName' => $cardHolderName[1] ?? '',
-                    'CardHolderFullName' => $validatedCard['card_holder_name'],
-                    'Email' => $email,
-                    'Phone' => $phone,
-                    'CountryCode' => $countryCode,
-                    'FullName' => $fullName,
-                    'Address' => $deliveryAddress['address1'],
-                    'Address1' => $deliveryAddress['address2'],
-                    'City' => $deliveryAddress['city'],
-                    'State' => $deliveryAddress['region'],
-                    'ZipCode' => $deliveryAddress['postcode'],
-                    'Country' => $deliveryAddress['country'],
-                    'BillingAddress' => $billingAddress['address1'],
-                    'BillingAddress1' => $billingAddress['address2'],
-                    'BillingCity' => $billingAddress['city'],
-                    'BillingState' => $billingAddress['region'],
-                    'BillingZipCode' => $billingAddress['postcode'],
-                    'BillingCountry' => $billingAddress['country'],
-                    'UserId' => '',
-                    'AddressId' => '0',
-                    'CardType' => $validatedCard['card_type'],
-                    'PaymentStatus' => false,
-                    'CardId' => '',
-                    'CardToken' => null,
-                    'MaskedCardNumber' => null,
-                    'TransactionStatus' => 'Pending',
-                    'TransactionId' => null,
-                ],
-                'links' => null,
-                'relationships' => [
-                    'merchant' => [
-                        'data' => [
-                            'type' => 'merchants',
-                            'id' => $merchantId,
-                        ],
-                        'links' => null,
-                    ],
-                    'originalAuth' => null,
-                ],
-            ],
-        ];
-    }
-}
-
 if (!function_exists('krepling_wc_block_payment_normalize_payment_data')) {
     function krepling_wc_block_payment_normalize_payment_data(array $paymentData)
     {
@@ -1443,9 +989,12 @@ if (!function_exists('krepling_wc_block_payment_source')) {
             return 'saved_card';
         }
 
-        $cardNumber = preg_replace('/\D+/', '', (string) ($paymentData['card_number'] ?? ''));
+        $paymentMethodId = sanitize_text_field((string) krepling_wc_block_payment_data_value(
+            $paymentData,
+            ['paymentMethodId', 'payment_method_id', 'krepling_payment_method_id']
+        ));
 
-        return $cardNumber !== '' ? 'new_card' : '';
+        return $paymentMethodId !== '' ? 'new_card' : '';
     }
 }
 
@@ -1523,11 +1072,8 @@ if (!function_exists('krepling_wc_block_payment_saved_card_selection')) {
             ? krepling_wc_block_payment_resolve_token($order, $paymentData)
             : null;
         $cardId = krepling_wc_block_payment_saved_card_id($paymentData, $order, $paymentToken);
-        $cvv = preg_replace(
-            '/\D+/',
-            '',
-            (string) krepling_wc_block_payment_data_value($paymentData, ['userCardCvv', 'txtCVVNumberId', 'card_cvv_number'])
-        );
+        // KRPL-564: no security code is collected on the merchant page for saved cards
+        // (it would be sensitive authentication data outside the hosted fields).
 
         if ($cardId === '') {
             return new WP_Error(
@@ -1537,17 +1083,8 @@ if (!function_exists('krepling_wc_block_payment_saved_card_selection')) {
             );
         }
 
-        if (!($paymentToken instanceof WC_Payment_Token) && !preg_match('/^\d{3,4}$/', $cvv)) {
-            return new WP_Error(
-                'krepling_block_payment_invalid_saved_card_cvv',
-                'Fill in your security code',
-                ['status' => 422, 'card_details_status' => 1]
-            );
-        }
-
         return [
             'card_id' => $cardId,
-            'cvv' => $cvv,
             'payment_token' => $paymentToken,
         ];
     }
@@ -1969,7 +1506,6 @@ if (!function_exists('krepling_wc_block_payment')) {
                     'card_token' => $savedCardToken,
                     'expiry_month' => (string) $expiryParts['month'],
                     'expiry_year' => (string) $expiryParts['year'],
-                    'cvv' => (string) ($savedCardSelection['cvv'] ?? ''),
                 ]);
                 $paymentMode = 'services_saved_card_legacy_ecommerce';
                 $paymentEndpointPath = '/checkout/legacy-ecommerce';
@@ -2054,61 +1590,29 @@ if (!function_exists('krepling_wc_block_payment')) {
                 $paymentConfirmationNote = 'Krepling block payment confirmed via hosted-fields tokenized payment method.';
                 $paymentRequest = krepling_wc_block_payment_tokenized_service_payload($order, $tokenizedCard);
             } else {
-                $validatedCard = krepling_wc_block_payment_validate_card_payload($paymentData);
-                if (is_wp_error($validatedCard)) {
-                    $persistResultState(
-                        'validation_error',
-                        $validatedCard->get_error_message(),
-                        [],
-                        [
-                            'error_code' => $validatedCard->get_error_code(),
-                            'http_code' => (int) ($validatedCard->get_error_data()['status'] ?? 422),
-                        ]
-                    );
-                    $order->save();
-                    krepling_wc_block_debug_log('wcBlockPayment validation_error', [
-                        'order_id' => $order->get_id(),
-                        'code' => $validatedCard->get_error_code(),
-                        'message' => $validatedCard->get_error_message(),
-                        'data' => $validatedCard->get_error_data(),
-                    ]);
-                    return $buildResponse([
-                        'status' => (int) ($validatedCard->get_error_data()['status'] ?? 422),
-                        'message' => $validatedCard->get_error_message(),
-                        'card_details_status' => (int) ($validatedCard->get_error_data()['card_details_status'] ?? 1),
-                        'result_type' => 'validation_error',
-                        'error_code' => $validatedCard->get_error_code(),
-                    ]);
-                }
-
-                $cardStatus = krepling_wc_block_payment_card_type_status($validatedCard['card_type']);
-                if (is_wp_error($cardStatus)) {
-                    $persistResultState(
-                        'card_type_error',
-                        $cardStatus->get_error_message(),
-                        [],
-                        [
-                            'error_code' => $cardStatus->get_error_code(),
-                            'http_code' => (int) ($cardStatus->get_error_data()['status'] ?? 422),
-                        ]
-                    );
-                    $order->save();
-                    krepling_wc_block_debug_log('wcBlockPayment card_type_error', [
-                        'order_id' => $order->get_id(),
-                        'code' => $cardStatus->get_error_code(),
-                        'message' => $cardStatus->get_error_message(),
-                        'data' => $cardStatus->get_error_data(),
-                    ]);
-                    return $buildResponse([
-                        'status' => (int) ($cardStatus->get_error_data()['status'] ?? 422),
-                        'message' => $cardStatus->get_error_message(),
-                        'card_details_status' => (int) ($cardStatus->get_error_data()['card_details_status'] ?? 0),
-                        'result_type' => 'card_type_error',
-                        'error_code' => $cardStatus->get_error_code(),
-                    ]);
-                }
-
-                $paymentRequest = krepling_wc_block_payment_service_payload($order, $validatedCard);
+                // KRPL-564: a new card is only accepted as a hosted-fields token
+                // (payment_method_id + customer_id). There is no raw-card fallback.
+                $persistResultState(
+                    'validation_error',
+                    krepling_card_data_rejected_message(),
+                    [],
+                    [
+                        'error_code' => 'krepling_block_payment_card_not_tokenized',
+                        'http_code' => 422,
+                    ]
+                );
+                $order->save();
+                krepling_wc_block_debug_log('wcBlockPayment validation_error', [
+                    'order_id' => $order->get_id(),
+                    'code' => 'krepling_block_payment_card_not_tokenized',
+                ]);
+                return $buildResponse([
+                    'status' => 422,
+                    'message' => krepling_card_data_rejected_message(),
+                    'card_details_status' => 1,
+                    'result_type' => 'validation_error',
+                    'error_code' => 'krepling_block_payment_card_not_tokenized',
+                ]);
             }
 
             if (is_wp_error($paymentRequest)) {
@@ -2526,6 +2030,15 @@ if (!function_exists('krepling_wc_block_process_payment_with_context')) {
             ? $context->payment_data
             : [];
 
+        // KRPL-564: refuse card numbers / security codes before anything is logged or sent.
+        if (
+            $paymentMethod === 'krepling' &&
+            krepling_request_contains_card_data($paymentData)
+        ) {
+            krepling_card_data_log_rejection('store_api_payment');
+            throw new Exception(esc_html(krepling_card_data_rejected_message()));
+        }
+
         krepling_wc_block_debug_log('wcBlockPayment hook_invoked', [
             'context_is_object' => is_object($context),
             'context_class' => is_object($context) ? get_class($context) : '',
@@ -2662,6 +2175,23 @@ krepling_wc_block_debug_log('wcBlockPayment bootstrap', [
     'hook_registered' => has_action('woocommerce_rest_checkout_process_payment_with_context', 'krepling_wc_block_process_payment_with_context') !== false,
 ]);
 
+if (!function_exists('krepling_order_is_subscription_follow_up')) {
+    /**
+     * A renewal (scheduled or "Renew now"), resubscribe or switch order of a WooCommerce
+     * subscription. Paying one is never a repeat of the sign-up order with the same cart.
+     */
+    function krepling_order_is_subscription_follow_up(WC_Order $order)
+    {
+        foreach (['wcs_order_contains_renewal', 'wcs_order_contains_early_renewal', 'wcs_order_contains_resubscribe', 'wcs_order_contains_switch'] as $check) {
+            if (function_exists($check) && $check($order)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}
+
 if (!function_exists('krepling_order_purchase_signature')) {
     /**
      * Items, quantities, total, currency and billing email: what makes two orders "the same cart".
@@ -2678,6 +2208,8 @@ if (!function_exists('krepling_order_purchase_signature')) {
         sort($items);
 
         return implode('|', [
+            // A subscription renewal is never "the same cart" as an ordinary order (KRPL-784).
+            krepling_order_is_subscription_follow_up($order) ? 'subscription_follow_up' : '',
             // One-time vs subscribe (and which plan) are different purchases of the same cart.
             (string) $order->get_meta('_krepling_checkout_mode'),
             (string) $order->get_meta('_krepling_subscription_plan_id'),
@@ -2698,6 +2230,13 @@ if (!function_exists('krepling_find_recently_paid_duplicate_order')) {
     {
         $email = trim((string) $order->get_billing_email());
         if ($email === '' || (float) $order->get_total() <= 0 || !function_exists('wc_get_orders')) {
+            return null;
+        }
+
+        // Paying a failed renewal has the sign-up's items, total and email: within 10 minutes of
+        // the sign-up it was cancelled as a duplicate and never charged (KRPL-784). A retry of the
+        // same renewal is the same order, which is_paid() already stops.
+        if (krepling_order_is_subscription_follow_up($order)) {
             return null;
         }
 

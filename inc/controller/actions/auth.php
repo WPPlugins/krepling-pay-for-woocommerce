@@ -317,22 +317,12 @@ function krepling_dispatch_auth_action($requestAction)
         $shippingAddress = krepling_validate_address_payload($shippingAddress, 'shipping', $signupValidationExtra);
         $billingAddressData = krepling_validate_address_payload($billingAddressData, 'billing', $signupValidationExtra);
 
-        $validatedCard = krepling_validate_card_payload(
-            krepling_request_string('card_number'),
-            krepling_request_string('card_validity_date'),
-            krepling_request_string('card_cvv_number'),
+        // KRPL-564: the card is a hosted-fields token; no card number or security code
+        // is read, "encrypted" or forwarded (the old AES key was sha256(merchant_id)).
+        $validatedCard = krepling_validate_hosted_card_payload(
             krepling_request_string('cardHolderName'),
-            krepling_request_string('paymentCardType'),
             $signupValidationExtra
         );
-
-        $encryptionKey = hash('sha256', (string) $krepling_api_keys['merchant_id'], true);
-        $encryptData = static function ($plaintext, $key) {
-            $ivLength = openssl_cipher_iv_length('AES-256-CBC');
-            $iv = openssl_random_pseudo_bytes($ivLength);
-            $cipherText = openssl_encrypt((string) $plaintext, 'AES-256-CBC', $key, OPENSSL_RAW_DATA, $iv);
-            return base64_encode($iv . $cipherText);
-        };
 
         $nameParts = preg_split('/\s+/', trim((string) $fullName), 2);
         $kreplingFirstName = sanitize_text_field((string) ($nameParts[0] ?? ''));
@@ -373,12 +363,12 @@ function krepling_dispatch_auth_action($requestAction)
             "FullName" => $fullName,
             "CompanyFullName" => $companyName,
             "CardHolderName" => $validatedCard['card_holder_name'],
-            "CardNumber" => $encryptData($validatedCard['number'], $encryptionKey),
-            "CardValidityDate" => $encryptData($validatedCard['expiry'], $encryptionKey),
-            "CardCVVNumber" => $encryptData($validatedCard['cvv'], $encryptionKey),
+            "PaymentMethodId" => (string) $validatedCard['payment_method_id'],
+            "CustomerId" => (string) $validatedCard['customer_id'],
+            "CardLast4" => (string) $validatedCard['last4'],
+            "CardValidityDate" => (string) $validatedCard['expiry'],
             "Password" => null,
             "MerchantId" => (string) $krepling_api_keys['merchant_id'],
-            "SecretKey" => (string) $krepling_api_keys['secret_id'],
             "SwitchStatus" => $rememberEmail,
             "UserName" => null,
             "Address" => "",
