@@ -1,5 +1,5 @@
 /**
- * Kora Voice Widget v2 — part 6 of 10: the cart tools Kora calls (WooCommerce Store API), keeping
+ * Kora Voice Widget v2 — part 8 of 12: the cart tools Kora calls (WooCommerce Store API), keeping
  * the store page's cart up to date after she changes it.
  * See aria-v2/core.js for the layout.
  */
@@ -32,7 +32,8 @@
         window.location.href = KreplingKora.state.storeBase + '/cart/';
     };
 
-    /** Text from a Store API field, which can hold HTML entities (a product name's ’ comes as &#8217;). */
+    /** Text from a Store API field, which can hold HTML entities (a product name's ’ comes as &#8217;).
+     *  Names shown to the shopper or sent to Kora go through it, so Kora never reads "&amp;" out. */
     KreplingKora.plainText = function (html) {
         return new DOMParser().parseFromString(String(html || ''), 'text/html').body.textContent;
     };
@@ -87,10 +88,14 @@
         }
     };
 
-    /** From start: the store's cart events re-read Kora's badge. */
+    /** From start: the store's cart events re-read Kora's badge, and withdraw a waiting code (checkout.js). */
     KreplingKora.watchStoreCart = function () {
         var K = KreplingKora;
-        var onStoreChange = function () { if (!K.state.announcingCart) K.refreshCartCount(); };
+        var onStoreChange = function () {
+            if (K.state.announcingCart) return;
+            K.withdrawQr();   // the shopper changed the cart: a waiting code no longer pays for it
+            K.refreshCartCount();
+        };
         document.body.addEventListener(K.STORE_CART_EVENTS.added, onStoreChange);
         document.body.addEventListener(K.STORE_CART_EVENTS.removed, onStoreChange);
         if (window.jQuery) window.jQuery(document.body).on(K.STORE_CART_JQUERY_EVENTS, onStoreChange);
@@ -177,7 +182,7 @@
         return {
             items: cart.items.map(function (i) {
                 return {
-                    product_id: i.id, name: i.name, quantity: i.quantity,
+                    product_id: i.id, name: K.plainText(i.name), quantity: i.quantity,
                     price: i.prices ? money(i.prices.price) : '',
                 };
             }),
@@ -228,6 +233,7 @@
             if (data && data.items_count) K.updateCartCount(data.items_count);
             K.playOnce(K.el.cartBtn.querySelector('svg'), 'kora-pinch');
             K.showAdded(K.addedName(data, productId));
+            K.withdrawQr();   // a code shown before the add no longer pays for this cart
             K.syncStoreCart(true);
             return { success: true };
         });
@@ -275,7 +281,7 @@
         if (!wanted && item.quantity > 1) {
             return {
                 success: false, needs_quantity: true, cart: K.cartSummary(cart),
-                message: 'The cart has ' + item.quantity + ' × ' + item.name + '. Nothing was removed: ask the shopper whether to remove all ' +
+                message: 'The cart has ' + item.quantity + ' × ' + K.plainText(item.name) + '. Nothing was removed: ask the shopper whether to remove all ' +
                     item.quantity + ' or how many, then call remove_from_cart again with quantity.',
             };
         }
@@ -302,10 +308,11 @@
         var summary = K.cartSummary(data);
         if (summary) K.updateCartCount(summary.items_count);
         K.showFeedback('Removed from cart!');
+        K.withdrawQr();
         K.syncStoreCart(false);
         return {
             success: true, cart: summary,
-            message: 'Removed ' + removal.count + ' × ' + removal.item.name + '. ' + K.describeCart(summary),
+            message: 'Removed ' + removal.count + ' × ' + K.plainText(removal.item.name) + '. ' + K.describeCart(summary),
         };
     };
 

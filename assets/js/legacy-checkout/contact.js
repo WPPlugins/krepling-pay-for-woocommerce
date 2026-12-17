@@ -103,8 +103,9 @@
     var lastVerificationKey = '';
     var lastIdentifierPrefillKey = '';
     var elements = {
-      error: contactRoot ? contactRoot.querySelector('[data-kp-contact-error]') : null,
-      fullName: contactRoot ? contactRoot.querySelector('[data-kp-contact-full-name]') : null,
+      // The guest name and its error can belong to Delivery.
+      error: options.checkoutRoot.querySelector('[data-kp-contact-error]'),
+      fullName: options.checkoutRoot.querySelector('[data-kp-contact-full-name]'),
       companyToggle: contactRoot ? contactRoot.querySelector('[data-kp-contact-company-toggle]') : null,
       companyToggleRow: contactRoot ? contactRoot.querySelector('[data-kp-contact-company-toggle-row]') : null,
       companyField: contactRoot ? contactRoot.querySelector('[data-kp-contact-company-field]') : null,

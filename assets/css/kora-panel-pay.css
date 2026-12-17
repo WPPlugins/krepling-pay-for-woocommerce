@@ -1,11 +1,12 @@
 /*
  * Kora storefront widget — the December 2026 design, part 3: checking out in the chat (frames 12–14):
- * the order, the QR code and Paid, under Kora's words (aria-v2/checkout.js). Parts 1 and 2 are
+ * the order, the QR code and Paid, under Kora's words (aria-v2/checkout.js), and the verification code a
+ * payment of $300 or more needs (aria-v2/verify.js). Parts 1 and 2 are
  * kora-panel.css and kora-panel-states.css, which also holds the buttons' look.
  */
 
 /* In Kora's text column, under her words. */
-.kora-rows, .kora-pay-actions, .kora-qr-wrap { grid-column: 2; }
+.kora-rows, .kora-pay-actions, .kora-qr-wrap, .kora-otp { grid-column: 2; }
 
 /* ── The order, and the paid order: plain rows, label left and value right, no card or dividers ── */
 .kora-rows { margin-top: 10px; }
@@ -36,6 +37,18 @@
 /* Expired: the code fades and its dot greys; the button offers a new one. */
 .kora-qr--expired .kora-qr__code img { opacity: 0.25; }
 .kora-qr--expired .kora-qr__status::before { background: #A0A0A2; }
+
+/* ── The verification code: not in the design, so made of its parts (user decision, 10 Dec): the label as the
+   order's rows, a field as the chat's own (kora-panel.css), the pay buttons; one step shows at a time ── */
+.kora-otp { margin-top: 10px; }
+.kora-otp__step { display: flex; flex-direction: column; gap: 6px; }
+.kora-otp__step[hidden], .kora-otp__hint[hidden], .kora-otp__error[hidden] { display: none; }
+.kora-otp__label { display: flex; flex-direction: column; gap: 6px; font-size: 14px; line-height: 23px; color: var(--kora-text-2); }
+.kora-otp__hint { margin: 0; font-size: 13px; line-height: 16px; color: var(--kora-text-2); }
+.kora-otp__error { margin: 0; font-size: 13px; line-height: 16px; color: var(--kora-red); }
+.kora-otp .kora-pay-actions { margin-top: 6px; }
+/* Sending… / Verifying…: the button waits for the relay. */
+#kora-panel .kora-pay-btn:disabled { opacity: 0.5; cursor: default; }
 
 /* ── Paid: a short confetti burst from Kora's orb (about 1s), then gone ── */
 .kora-confetti { position: absolute; top: 78px; left: 28px; z-index: 5; width: 0; height: 0; pointer-events: none; }

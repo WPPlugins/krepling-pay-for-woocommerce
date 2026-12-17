@@ -3,6 +3,7 @@ defined('ABSPATH') || exit;
 
 require_once __DIR__ . '/feature-flags.php';
 require_once __DIR__ . '/rules-engine.php';
+require_once __DIR__ . '/shipping-choice.php';
 require_once __DIR__ . '/hosted-checkout.php';
 require_once __DIR__ . '/ai-suggestions.php';
 require_once __DIR__ . '/application/payment.php';
@@ -82,6 +83,25 @@ if (!function_exists('krepling_new_legacy_checkout_shared_js_relative_path')) {
         $fileName = ltrim((string) $fileName, '/');
 
         return 'assets/js/legacy-checkout/shared/' . $fileName;
+    }
+}
+
+if (!function_exists('krepling_cart_destination_l10n')) {
+    /**
+     * Shopper-facing text for the cart destination status (cart-destination.js, payments.js).
+     *
+     * @return array<string, string>
+     */
+    function krepling_cart_destination_l10n()
+    {
+        return [
+            'updating'   => __('Calculating shipping options…', 'krepling-pay-for-woocommerce'),
+            'incomplete' => __('Enter your delivery address to see available shipping methods.', 'krepling-pay-for-woocommerce'),
+            'noRate'     => __('No shipping methods are available for this address. Please check your address or contact the store for assistance.', 'krepling-pay-for-woocommerce'),
+            'invalid'    => __('Check your delivery address.', 'krepling-pay-for-woocommerce'),
+            'failed'     => __('Unable to load shipping methods.', 'krepling-pay-for-woocommerce'),
+            'changed'    => __('Your address or total changed. Review your order and try again.', 'krepling-pay-for-woocommerce'),
+        ];
     }
 }
 
@@ -201,10 +221,6 @@ if (!function_exists('krepling_new_legacy_checkout_enqueue_assets')) {
                 'path' => krepling_new_legacy_checkout_shared_js_relative_path('utils.js'),
                 'deps' => ['jquery'],
             ],
-            'krepling_search_address' => [
-                'path' => krepling_new_legacy_checkout_shared_js_relative_path('searchAddress.js'),
-                'deps' => ['jquery'],
-            ],
             'krepling-new-legacy-checkout-intltelinput' => [
                 'path' => krepling_new_legacy_checkout_shared_js_relative_path('intlTelInput-jquery.min.js'),
                 'deps' => [
@@ -256,10 +272,6 @@ if (!function_exists('krepling_new_legacy_checkout_enqueue_assets')) {
                 'path' => 'assets/js/legacy-checkout/wallet.js',
                 'deps' => ['krepling-new-legacy-checkout-settings-view'],
             ],
-            'krepling-new-legacy-checkout-bridge' => [
-                'path' => 'assets/js/legacy-checkout/checkout-bridge.js',
-                'deps' => ['krepling-new-legacy-checkout-wallet'],
-            ],
             'krepling-hosted-fields-protocol' => [
                 'path' => 'assets/js/hosted-fields-protocol.js',
                 'deps' => [],
@@ -285,7 +297,8 @@ if (!function_exists('krepling_new_legacy_checkout_enqueue_assets')) {
             ],
         ];
 
-        foreach ($scripts as $handle => $script) {
+        $address_scripts = require __DIR__ . '/address-scripts.php';
+        foreach ($address_scripts + $scripts as $handle => $script) {
             wp_enqueue_script(
                 $handle,
                 KREPLING_PLUGIN_URL . $script['path'],
@@ -294,6 +307,11 @@ if (!function_exists('krepling_new_legacy_checkout_enqueue_assets')) {
                 true
             );
         }
+
+        wp_localize_script('krepling-cart-destination', 'kreplingCartDestinationL10n', krepling_cart_destination_l10n());
+        wp_localize_script('krepling-address-menu', 'kreplingAddressMenu', [
+            'logoUrl' => KREPLING_PLUGIN_URL . 'assets/images/GoogleMaps_Logo_DarkGray.svg',
+        ]);
 
         if (function_exists('krepling_get_frontend_script_data')) {
             $frontendConfig = krepling_get_frontend_script_data();

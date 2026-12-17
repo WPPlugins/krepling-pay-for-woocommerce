@@ -1,0 +1,291 @@
+/* Loaded after drawer.css and fullpage.css only for a live Studio checkout.
+ * The published theme and section order arrive as --kps-* properties on .kp-studio. */
+
+.kp-studio {
+  --kps-heading-font: "PPRadioGrotesk-Bold", "Helvetica Neue", Arial, sans-serif;
+}
+
+.kp-studio.kp-studio--font-serif {
+  --kps-heading-font: Georgia, "Iowan Old Style", "Times New Roman", Times, serif;
+}
+
+.kp-studio.kp-studio--font-system {
+  --kps-heading-font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+/* Override the inline Checkout Builder accent, also copied onto the payment footer. */
+.kp-studio .kp-drawer,
+.kp-studio .kp-legacy-checkout,
+.kp-studio [data-kp-fullpage-foot] {
+  --kp-button-color: var(--kps-accent) !important;
+  --kp-d-brand-tint-2: color-mix(in srgb, var(--kps-accent) 22%, #ffffff);
+}
+
+.kp-fullpage-screen.kp-studio {
+  background: var(--kps-page);
+}
+
+.kp-studio .kp-fullpage-topbar {
+  background: var(--kps-surface);
+}
+
+.kp-studio .kp-fullpage-grid {
+  gap: 0;
+}
+
+.kp-studio .kp-drawer.kp-fullpage {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.kp-studio .kp-fullpage-summary-col .kp-legacy-checkout__section--summary {
+  background: transparent !important;
+  border: 0 !important;
+  padding-inline: 0 !important;
+}
+
+/* ---- Order summary ---- */
+.kp-studio .kp-fullpage-summary-head {
+  font-size: 17px;
+  line-height: 1.35;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--kp-d-ink);
+}
+
+.kp-studio .kp-fullpage .kp-legacy-checkout__summary-item,
+.kp-studio .kp-fullpage .kp-legacy-checkout__summary-total-row {
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.kp-studio .kp-fullpage .kp-legacy-checkout__summary-copy {
+  flex: 1 1 72px;
+  line-height: 1.35;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* drawer.css hides both. Only reveal an actual WooCommerce image. */
+.kp-studio .kp-fullpage .kp-legacy-checkout__summary-thumb:has(img:not(.woocommerce-placeholder)),
+.kp-studio .kp-fullpage .kp-legacy-checkout__summary-qty-wrap {
+  display: block !important;
+}
+
+.kp-studio .kp-fullpage .kp-legacy-checkout__summary-thumb,
+.kp-studio .kp-fullpage .kp-legacy-checkout__summary-thumb img {
+  box-sizing: border-box;
+  width: 52px;
+  height: 52px;
+  border-radius: 8px;
+}
+
+.kp-studio .kp-legacy-checkout__summary-qty-pill {
+  box-sizing: border-box;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 6px;
+  font-size: 12px;
+}
+
+.kp-studio .kp-fullpage .kp-legacy-checkout__summary-line-total,
+.kp-studio .kp-fullpage .kp-legacy-checkout__summary-total-row dd {
+  margin-left: auto;
+}
+
+.kp-studio .kp-fullpage-summary-col .kp-legacy-checkout__summary-total-row--grand :is(dt, dd) {
+  font-size: 21px !important;
+}
+
+@media (width > 880px) {
+  .kp-studio .kp-fullpage-shell {
+    padding-block: 0;
+  }
+
+  .kp-studio .kp-fullpage-grid {
+    --kps-summary-width: clamp(320px, 38%, 420px);
+    grid-template-columns: minmax(0, 1fr) var(--kps-summary-width);
+    /* Continue the surface below the sticky summary. */
+    background: linear-gradient(
+      to left,
+      var(--kps-surface) var(--kps-summary-width),
+      var(--kps-input-border) var(--kps-summary-width) calc(var(--kps-summary-width) + 1px),
+      transparent 0
+    );
+  }
+
+  .kp-studio .kp-fullpage-summary-col.kp-fullpage {
+    grid-area: 1 / 2;
+    padding: 34px clamp(22px, 3vw, 36px);
+  }
+
+  .kp-studio .kp-fullpage .kp-legacy-checkout__shell {
+    padding: 34px clamp(24px, 4vw, 54px) 20px 0;
+  }
+
+  .kp-studio .kp-fullpage-foot:not(:empty) {
+    padding-inline: 0 clamp(24px, 4vw, 54px);
+  }
+}
+
+@media (max-width: 880px) {
+  /* At high zoom the browser may scroll only the first line of the note into view. */
+  html:has(.kp-studio-delivery:focus-within) {
+    scroll-padding-block-end: 6rem;
+  }
+
+  .kp-studio .kp-fullpage-grid {
+    width: min(100%, 100vw - 36px);
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .kp-studio .kp-fullpage-summary-col.kp-fullpage,
+  .kp-studio .kp-fullpage-foot:not(:empty) {
+    background: var(--kps-surface);
+  }
+}
+
+.kp-studio .kp-fullpage .kp-legacy-checkout__actions #btnFirstStep,
+.kp-studio .kp-fullpage .kp-legacy-checkout__actions [data-kp-payment-submit],
+.kp-studio .kp-drawer .kp-legacy-checkout__button {
+  border-radius: var(--kps-button-radius) !important;
+}
+
+.kp-studio .kp-drawer {
+  --apple-pay-button-border-radius: var(--kps-button-radius);
+}
+
+.kp-studio .kp-fullpage-brand-name,
+.kp-studio .kp-fullpage-summary-head,
+.kp-studio .kp-fullpage .kp-legacy-checkout__title,
+.kp-studio [data-kp-express] h3,
+.kp-studio .kp-legacy-checkout__section-head h3 {
+  font-family: var(--kps-heading-font) !important;
+}
+
+/* Merchant copy can be a single unbroken word. Keep it inside its column. */
+.kp-studio .kp-fullpage-summary-head,
+.kp-studio .kp-legacy-checkout__summary-total-row dt,
+.kp-studio [data-kp-express] h3,
+.kp-studio .kp-legacy-checkout__section-head h3,
+.kp-studio .kp-studio-row {
+  overflow-wrap: anywhere;
+}
+
+/* ---- Store header and express checkout visibility ---- */
+.kp-studio.kp-studio--no-logo .kp-fullpage-brand-logo,
+.kp-studio.kp-studio--no-secured .kp-fullpage-secured,
+.kp-studio.kp-studio--no-express [data-kp-express] {
+  display: none !important;
+}
+
+/* Guest sections follow the published order. Auth follows contact, and Studio rows set order inline. */
+.kp-studio .kp-legacy-checkout__main {
+  --kp-order-contact: var(--kps-order-contact);
+  --kp-order-delivery: var(--kps-order-address);
+  --kp-order-payment: var(--kps-order-payment);
+}
+
+.kp-studio [data-kp-checkout-tab="guest"] .kp-legacy-checkout__main > .kp-legacy-checkout__section--auth {
+  order: var(--kps-order-auth);
+}
+
+/* Studio rows belong to the guest form: hidden on the Sign in tab like the other form sections. */
+.kp-studio [data-kp-checkout-tab="signin"] .kp-studio-row {
+  display: none !important;
+}
+
+/* ---- Custom text ---- */
+.kp-studio .kp-studio-text {
+  margin: 0;
+  padding: 4px 0;
+  white-space: pre-wrap;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--kp-d-ink);
+}
+
+.kp-studio .kp-studio-text--muted {
+  color: var(--kp-d-muted);
+}
+
+.kp-studio .kp-studio-text--highlight {
+  padding: 10px 12px;
+  border-radius: var(--kps-input-radius);
+  background: color-mix(in srgb, var(--kps-accent) 9%, var(--kps-surface));
+  font-weight: 600;
+}
+
+/* ---- After the pay button ---- */
+.kp-studio .kp-studio-after-action {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 clamp(24px, 4vw, 54px) 22px 0;
+  text-align: center;
+}
+
+.kp-studio .kp-studio-badges {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--kp-d-muted);
+}
+
+.kp-studio .kp-studio-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.kp-studio .kp-studio-badge__icon {
+  line-height: 1;
+}
+
+@media (max-width: 880px) {
+  .kp-studio .kp-studio-after-action {
+    padding: 0 20px 20px;
+  }
+}
+
+/* ---- Free-shipping progress (summary column) ---- */
+.kp-studio:has([data-kp-destination]:not([hidden])) .kp-studio-freeship {
+  display: none;
+}
+
+.kp-studio .kp-studio-freeship {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: var(--kps-input-radius);
+  background: color-mix(in srgb, var(--kps-accent) 7%, var(--kps-surface));
+}
+
+.kp-studio .kp-studio-freeship__message {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--kp-d-ink);
+}
+
+.kp-studio .kp-studio-freeship__bar {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--kps-accent) 16%, var(--kps-surface));
+}
+
+.kp-studio .kp-studio-freeship__bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--kps-accent);
+  transition: width 0.3s ease;
+}

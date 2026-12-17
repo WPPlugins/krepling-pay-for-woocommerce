@@ -1,5 +1,5 @@
 /**
- * Kora Voice Widget v2 — part 3 of 10: the chat transcript, and keeping it across page loads.
+ * Kora Voice Widget v2 — part 3 of 12: the chat transcript, and keeping it across page loads.
  * See aria-v2/core.js for the layout.
  */
 (function () {
@@ -12,10 +12,12 @@
     KreplingKora.LATE_CAPTION_MS = 2500;
 
     // ── Start: the line under "Hey, I’m Kora" and the suggestions, from the store ──
-    // The relay gives them once a visit (GET /api/v2/start: the store's greeting without its "Hi, I’m
-    // Kora —", which the heading says; the store's two biggest categories, a round "Under $X", "Surprise
-    // me"), kept in sessionStorage. Until they come, or when they can't, Start shows the default
-    // greeting's line (the relay's FALLBACK_GREETING) and the general suggestions (panel.js QUICK_PROMPTS).
+    // The relay gives them (GET /api/v2/start: the store's greeting without its "Hi, I’m Kora —", which
+    // the heading says; the store's two biggest categories, a round "Under $X", "Surprise me"). They are
+    // asked for on every page and every new chat, so a greeting the merchant just saved shows on the
+    // next page (KAI-180); the copy kept in sessionStorage is drawn meanwhile, so Start doesn't flash
+    // the default first. With none kept, or when they can't come, Start shows the default greeting's
+    // line (the relay's FALLBACK_GREETING) and the general suggestions (panel.js QUICK_PROMPTS).
     KreplingKora.SK_START = 'kora_start_v1';
     KreplingKora.START_LINE = 'Ask me anything about these products or your order.';
     KreplingKora.START_TAIL = 'Ask me out loud, or type it — either works.';
@@ -32,7 +34,7 @@
         return { line: j.line, chips: chips.length ? chips.slice(0, K.MAX_START_CHIPS) : null };
     };
 
-    /** The Start this visit already fetched for this store, or null. */
+    /** The Start this visit last fetched for this store, or null. */
     KreplingKora.keptStart = function () {
         var K = KreplingKora;
         try {
@@ -41,39 +43,66 @@
         } catch (e) { return null; }
     };
 
+    /** Keeps `start` for this visit's next pages (not kept where sessionStorage is blocked: fetched again). */
+    KreplingKora.keepStart = function (start) {
+        try { sessionStorage.setItem(KreplingKora.SK_START, JSON.stringify({ token: KreplingKora.cfg.token, start: start })); } catch (e) {}
+    };
+
     /**
-     * The store's Start, once a visit. When it comes before the panel was first opened, Start is drawn
-     * again with it; once its entrance has played, it stays as it is until the next Start (a new chat).
+     * Shows the kept Start at once and asks the relay for the store's current one (no cached copy:
+     * the greeting may have changed a moment ago). It is drawn when it differs and Start is showing.
      */
     KreplingKora.loadStart = function () {
         var K = KreplingKora, cfg = K.cfg, base = K.relayHttpBase(cfg.relayUrl);
         K.state.start = K.keptStart();
-        if (K.state.start || !base || !cfg.token || !window.fetch) return;
-        fetch(base + '/api/v2/start?token=' + encodeURIComponent(cfg.token))
-            .then(function (r) { return r.ok ? r.json() : null; })
+        if (!base || !cfg.token || !window.fetch) return;
+        fetch(base + '/api/v2/start?token=' + encodeURIComponent(cfg.token), { cache: 'no-cache' })
+            .then(function (r) { return r.ok || r.status === 404 ? r.json() : null; })   // 404: no Start, or Kora is off
             .then(function (j) {
+                if (j && j.error === K.KORA_OFF) { K.koraOff(); return; }
                 var start = K.readStart(j);
-                if (!start) return;
-                K.state.start = start;
-                try { sessionStorage.setItem(K.SK_START, JSON.stringify({ token: cfg.token, start: start })); } catch (e) {}
-                if (!K.state.greeted && K.el.chatEl.querySelector('.kora-start')) K.renderTranscripts();
+                if (start) K.showStart(start);
             })
             .catch(function (err) { console.warn('[Kora] the store\'s Start line and suggestions not loaded: ' + err); });
+    };
+
+    /**
+     * Takes the relay's Start. If it changed and Start is showing, Start is drawn again; with the panel
+     * open, its entrance plays again so the new line doesn't jump in.
+     */
+    KreplingKora.showStart = function (start) {
+        var K = KreplingKora, S = K.state;
+        var changed = JSON.stringify(start) !== JSON.stringify(S.start);
+        S.start = start;
+        K.keepStart(start);
+        if (!changed || !K.el.chatEl.querySelector('.kora-start')) return;
+        K.renderTranscripts();
+        if (S.panelOpen) K.playGreeting();
+    };
+
+    /** A new chat's Start: drawn at once, the store's line and suggestions asked for again (KAI-180), its entrance played. */
+    KreplingKora.showFreshStart = function () {
+        var K = KreplingKora;
+        K.loadStart();
+        K.renderTranscripts();
+        K.playGreeting();
     };
 
     // ── Chat transcript ────────────────────────────────────────────────────────
 
     KreplingKora.renderTranscripts = function () {
-        var K = KreplingKora, S = K.state, chatEl = K.el.chatEl;
+        var K = KreplingKora, S = K.state, chatEl = K.el.chatEl, typing = K.otpTyping();
         chatEl.innerHTML = '';
         if (S.transcripts.length === 0 && !S.card) chatEl.appendChild(K.startBlock());
         S.transcripts.forEach(function (t) { chatEl.appendChild(K.messageEl(t)); });
         var last = S.transcripts[S.transcripts.length - 1];
-        // None under the order, a QR code or Paid: the design's checkout frames (12–14) have none.
-        if (last && last.followups && !S.card && !(last.order || last.qr || last.paid)) chatEl.appendChild(K.followupsEl(last));
+        // None under the order, a QR code, Paid or the verification card: the design's checkout frames (12–14) have none.
+        var checkout = last && (last.order || last.qr || last.paid || K.otpShownOn(last));
+        if (last && last.followups && !S.card && !checkout) chatEl.appendChild(K.followupsEl(last));
         if (S.card) chatEl.appendChild(K.cardEl(S.card));
         K.updateThinking();
         chatEl.scrollTop = chatEl.scrollHeight;
+        K.otpRefocus(typing);   // the shopper keeps typing in the verification card through Kora's words
     };
 
     // ── Cards: what went wrong, and the way on ─────────────────────────────────
@@ -235,6 +264,7 @@
         d.appendChild(K.node('div', 'kora-msg__text', t.text));
         if (t.products) K.appendProducts(d, t);
         if (t.order || t.qr || t.paid) K.appendCheckout(d, t);
+        if (K.otpShownOn(t)) d.appendChild(K.otpEl(K.state.otp));
         return d;
     };
 
@@ -286,7 +316,8 @@
         if (role === 'aria') {
             S.lastKoraWordsAt = Date.now();
             K.dropStandIn();
-            if (S.turnAria) S.turnAria.text = S.turnAria.text ? S.turnAria.text + ' ' + clean : clean;
+            var reply = S.turnAria || K.cutReply();
+            if (reply) reply.text = reply.text ? reply.text + ' ' + clean : clean;
             else { S.turnAria = { role: 'aria', text: clean }; S.transcripts.push(S.turnAria); }
             K.placePendingCards();   // an order or QR code that came before her words (checkout.js)
         } else if (role === 'user') {
@@ -337,10 +368,36 @@
     // answers; that one keeps the shopper's words with the reply that follows.)
     KreplingKora.startNewTurn = function () {
         var S = KreplingKora.state;
+        S.cutReply = null;
         if (!S.turnAria) return;
         S.prevAria = S.turnAria; S.prevHadUser = !!S.turnUser; S.lastResetAt = Date.now(); S.ariaTurns++;
         S.turnAria = null;
         S.turnUser = null;
+    };
+
+    /**
+     * A message the shopper sends Kora (typed, or a card's button): a turn of its own, at the end of the chat. When it
+     * cuts her reply short, her words already on their way still belong to that reply, so they join it above the
+     * message (cutReply) instead of starting a bubble under it (shop2, 10 Dec: "Pay here," and then, under "Pay on my
+     * phone.", "or on your phone if that's").
+     */
+    KreplingKora.startShopperTurn = function () {
+        var K = KreplingKora, S = K.state, cut = S.turnAria;
+        K.startNewTurn();
+        S.prevHadUser = true;
+        S.turnUser = null;
+        if (cut) S.cutReply = { reply: cut, until: Date.now() + K.LATE_WORDS_MS };
+    };
+
+    // Her words still on their way come before the relay's barge_in or turn_reset, and either ends the wait (session.js).
+    // The Nova Sonic fallback sends neither when she had already finished, so the wait also ends after LATE_WORDS_MS:
+    // on shop2 her last words came 10 ms after the message, and her next reply's first ones 0.85 s after it.
+    KreplingKora.LATE_WORDS_MS = 500;
+
+    /** The reply the shopper's message cut short, while her words already on their way may still come; else null. */
+    KreplingKora.cutReply = function () {
+        var S = KreplingKora.state, cut = S.cutReply;
+        return cut && Date.now() < cut.until && S.transcripts.indexOf(cut.reply) !== -1 ? cut.reply : null;
     };
 
     // ── Session persistence (transcript for display; the cookie for reconnect is in core.js) ──

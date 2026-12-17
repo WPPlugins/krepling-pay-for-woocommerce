@@ -1,5 +1,5 @@
 /**
- * Kora Voice Widget v2 — part 7 of 10: page moves Kora makes for the shopper. The relay holds the
+ * Kora Voice Widget v2 — part 9 of 12: page moves Kora makes for the shopper. The relay holds the
  * session over the move; the next page reconnects to it (session.js, aria-v2.js).
  * See aria-v2/core.js for the layout.
  */
@@ -11,6 +11,7 @@
     KreplingKora.AUDIO_DONE_MAX_MS  = 6000;   // longest wait for Kora to finish her sentence
     KreplingKora.AUDIO_DONE_POLL_MS = 80;
     KreplingKora.NAVIGATE_DELAY_MS  = 200;    // lets the 'navigating' frame go out before the page unloads
+    KreplingKora.NAVIGATION_CANCELLED_MS = 1500;   // still on the page this long after a move: it didn't happen
 
     // Wait for audio playback to finish (up to 6 s), then call cb.
     // This ensures Kora finishes her sentence before the page navigates.
@@ -73,6 +74,14 @@
         S.isNavigating = true;
         K.sendJSON({ type: 'navigating' });
         setTimeout(function () { window.location.href = url; }, K.NAVIGATE_DELAY_MS);
+        // The move was blocked or cancelled (a "Leave site?" prompt, another script): the relay sends what it held for
+        // the next page now, not after its 8 s grace (relay #47). Benny's sketch and timing (17 Dec list), the user's
+        // choice (10 Dec), knowing a next page slower than about 1.3 s to start would also trip it.
+        setTimeout(function () {
+            if (!S.isNavigating || !K.relayOpen()) return;
+            S.isNavigating = false;
+            K.sendJSON({ type: 'navigation_cancelled' });
+        }, K.NAVIGATION_CANCELLED_MS);
     };
 
     /**

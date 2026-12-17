@@ -239,3 +239,46 @@
     align-items: stretch;
   }
 }
+
+.kp-autocomplete-menu.kp-places:not(.kp-autocomplete-hidden) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.kp-places [role="listbox"] {
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.kp-places > img {
+  flex: none;
+  width: 98px;
+  height: 18px;
+  margin: 10px 10px 5px auto;
+}
+
+.kp-legacy-checkout .kp-places [aria-selected="true"] {
+  background: #edf3ff;
+  color: #172033;
+  outline: 2px solid #285bb5;
+  outline-offset: -2px;
+}
+
+.kp-legacy-checkout .kp-places.kp-places-above {
+  top: auto;
+  bottom: 100%;
+  border-radius: 6px 6px 0 0;
+}
+
+[data-kp-address-expanded="true"] #kp-delivery-address-panel:has(.kp-places-above) {
+  overflow: visible;
+}
+
+/* Allow large delivery messages and retry labels to wrap within the form. */
+[data-kp-destination],
+[data-kp-destination] button {
+  overflow-wrap: anywhere;
+  line-height: max(20px, 1.05em);
+  letter-spacing: -0.015em;
+}

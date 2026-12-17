@@ -2,7 +2,7 @@
  * Full-page checkout layout layer (display mode: full_page).
  *
  * Loaded AFTER drawer.css. The page reuses every `.kp-drawer …` component style
- * (the form column and the relocated summary both sit under `.kp-drawer`); this
+ * (the form column and the summary both sit under `.kp-drawer`); this
  * file only (a) lays out the standalone two-column page + topbar, and (b)
  * neutralises the drawer's slide-in panel positioning so `.kp-drawer.kp-fullpage`
  * is a static, in-flow card. Mirrors the reference `fp-*` layout values
@@ -37,17 +37,35 @@ body.admin-bar .kp-fullpage-screen {
   }
 }
 
+/* Keep focused fields clear of the admin bar and the sticky Pay action. */
+html:has(.kp-fullpage-foot:not(:empty)) {
+  scroll-padding-block-start: calc(var(--wp-admin--admin-bar--height, 0px) + 20px);
+}
+
+@media (width > 880px) {
+  html:has(.kp-fullpage-foot:not(:empty)) {
+    scroll-padding-block-end: max(216px, 14rem);
+  }
+}
+
 /* ---- Topbar ---- */
 .kp-fullpage-topbar {
   background: #ffffff;
   border-bottom: 1px solid oklch(0.92 0.006 285);
 }
 
-.kp-fullpage-topbar-inner {
-  max-width: 1120px;
+.kp-fullpage-topbar-inner,
+.kp-fullpage-shell {
+  box-sizing: border-box;
+  max-width: 1168px; /* 1120px content and two 24px gutters. */
   width: 100%;
   margin: 0 auto;
+}
+
+.kp-fullpage-topbar-inner {
   padding: 14px 24px;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -56,6 +74,8 @@ body.admin-bar .kp-fullpage-screen {
 
 .kp-fullpage-brand {
   display: flex;
+  max-width: 100%;
+  min-width: 0;
   align-items: center;
   gap: 10px;
   font-weight: 700;
@@ -71,7 +91,7 @@ body.admin-bar .kp-fullpage-screen {
   font-size: 12.5px;
   font-weight: 500;
   color: oklch(0.55 0.012 285);
-  white-space: nowrap;
+  flex-wrap: wrap;
 }
 
 .kp-fullpage-secured b {
@@ -84,16 +104,13 @@ body.admin-bar .kp-fullpage-screen {
   flex: 1 1 auto;
   display: flex;
   flex-direction: column;
-  width: 100%;
-  max-width: 1120px;
-  margin: 0 auto;
   padding: 44px 24px 48px;
 }
 
 .kp-fullpage-grid {
   flex: 1 1 auto;
   display: grid;
-  grid-template-columns: minmax(280px, 1fr) 550px;
+  grid-template-columns: minmax(280px, 1fr) minmax(0, 550px);
   /* Row fills the (flex-filled) grid height when content is short, but grows to
    * content when the form is longer than the viewport. */
   grid-template-rows: minmax(min-content, 1fr);
@@ -101,7 +118,7 @@ body.admin-bar .kp-fullpage-screen {
   align-items: start;
 }
 
-/* Left column (relocated amount hero + order summary). Sticky like the
+/* Left column (amount hero + order summary). Sticky like the
  * reference so it stays in view while the form scrolls. */
 .kp-fullpage-summary-col {
   position: sticky;
@@ -193,7 +210,7 @@ body.admin-bar .kp-fullpage-screen {
 }
 
 /* The summary column is a white `.fp-card` (inherits surface/border/radius/shadow
- * from `.kp-drawer.kp-fullpage` above) holding the relocated amount hero + the
+ * from `.kp-drawer.kp-fullpage` above) holding the amount hero + the
  * grey order-summary block. Re-assert `sticky` here: the
  * `.kp-drawer.kp-fullpage { position: static }` neutralize rule (0,2,0) would
  * otherwise outrank a plain `.kp-fullpage-summary-col` sticky, pinning it static.
@@ -206,7 +223,7 @@ body.admin-bar .kp-fullpage-screen {
   padding: 26px;
 }
 
-/* The relocated amount hero leads the card — drop its drawer top margin so it
+/* The amount hero leads the card — drop its drawer top margin so it
  * sits flush under the card's padding. */
 .kp-fullpage-summary-col .kp-legacy-checkout__amount-hero {
   margin-top: 0;
@@ -347,16 +364,6 @@ body.admin-bar .kp-fullpage-screen {
   padding: 26px 28px 24px;
 }
 
-/* No boot-time flash: the amount hero + order summary are server-rendered inside
- * the form (right) column and relocated to the LEFT column by fullpage.js. Hide
- * them WHILE still in the form mount so they never paint on the right; once moved
- * into [data-kp-fullpage-summary] (outside the mount) this rule stops matching
- * and they show. Scoped to the mount so the relocated copies are unaffected. */
-[data-kp-fullpage-mount] [data-kp-amount-hero],
-[data-kp-fullpage-mount] .kp-legacy-checkout__section--summary {
-  display: none !important;
-}
-
 /* Pay button: the drawer moves it into a pinned foot (.kp-drawer__foot …); here
  * it stays in the payment section, so replicate that full-width treatment in
  * place (mirrors hifi.css .btn-pay / the drawer foot button). */
@@ -429,7 +436,7 @@ body.admin-bar .kp-fullpage-screen {
   }
 
   .kp-fullpage-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 20px;
   }
 

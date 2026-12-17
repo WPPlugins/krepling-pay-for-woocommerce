@@ -879,6 +879,17 @@
         }
     }
 
+    // page_type / page_product: where the shopper is (set per page load by PHP), so the relay
+    // can record where questions Kora couldn't answer were asked. Sent on every connect,
+    // including the sessionId reconnect after a navigation.
+    function pageContextQuery() {
+        var query = cfg.pageType ? '&page_type=' + encodeURIComponent(cfg.pageType) : '';
+        if (cfg.pageType === 'product' && cfg.pageProduct) {
+            query += '&page_product=' + encodeURIComponent(cfg.pageProduct);
+        }
+        return query;
+    }
+
     // ── WebSocket connect/disconnect ───────────────────────────────────────────
     function connect(withMic) {
         if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
@@ -888,6 +899,7 @@
 
         micPromise.then(function () {
             var url = (cfg.relayUrl || '').replace(/\/$/, '') + '?token=' + encodeURIComponent(cfg.token);
+            url += pageContextQuery();
 
             var paymentConfirmedEvent = sessionStorage.getItem('kora_payment_confirmed_event');
             if (paymentConfirmedEvent) {

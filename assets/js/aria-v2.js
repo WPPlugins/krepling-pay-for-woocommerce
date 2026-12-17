@@ -1,5 +1,5 @@
 /**
- * Kora Voice Widget v2 — WooCommerce. Part 10 of 10, printed last: the boot.
+ * Kora Voice Widget v2 — WooCommerce. Part 12 of 12, printed last: the boot.
  *
  * The widget's code is in assets/js/aria-v2/*.js (layout in aria-v2/core.js); inc/aria-enqueue.php
  * prints those first, then the kreplingAria config, then this file under the 'krepling-aria'
@@ -13,7 +13,7 @@
 
     KreplingKora.CONNECT_DELAY_MS = 200;   // a new page connects to the relay this long after it starts
     // The parts, in the order inc/aria-enqueue.php prints them; each adds its name to KreplingKora.partsLoaded.
-    KreplingKora.PARTS = ['core', 'panel', 'chat', 'products', 'checkout', 'cart', 'navigate', 'audio', 'session'];
+    KreplingKora.PARTS = ['core', 'panel', 'chat', 'products', 'checkout', 'withdraw', 'verify', 'cart', 'navigate', 'audio', 'session'];
 
     KreplingKora.start = function (cfg) {
         var K = KreplingKora;
@@ -50,7 +50,7 @@
             isCheckoutPage: path.indexOf('/checkout') !== -1 && path.indexOf('/order-received') === -1,
             disableAutoOpen: !!cfg.disableAutoOpen,
             storeBase: (cfg.storeUrl || '').replace(/\/$/, ''),
-            panelOpen: false, voiceState: 'idle',
+            panelOpen: false, voiceState: 'idle', koraOff: false,   // koraOff: the merchant switched Kora off (panel.js)
             isPlayingAudio: false,      // the socket and the mic stay in session.js and audio.js
             greetingClipUntil: 0,       // the mic stays closed until the greeting recording ends (audio.js)
             nextPlayAt: 0,              // AudioContext-time cursor for gap-free scheduled playback
@@ -59,8 +59,7 @@
             heldAudio: [],              // her audio for a reply in words, until it ends (audio.js)
             lastSentText: '',           // the last words sent to Kora, to tell them from speech (session.js)
             lastShopperWordsAt: 0, lastKoraWordsAt: 0,   // when the chat last got words from each (navigate.js)
-            closingSession: false, transcripts: [], pendingTexts: [],
-            launcherCheckQueued: false,
+            closingSession: false, transcripts: [], pendingTexts: [], launcherCheckQueued: false,
             thinkingTimer: 0, thinkingLine: 0,                          // the thinking row's changing line (chat.js)
             speechPauseTimer: 0,        // Kora counts as thinking once the shopper pauses (session.js)
             card: '',                   // the problem card at the end of the chat: snag, offline or mic (chat.js)
@@ -72,13 +71,15 @@
             pendingCards: [], pendingCardsTimer: 0,   // an order or QR code waiting for Kora's words to go under (checkout.js)
             qrTimer: 0,                 // the QR code's countdown (checkout.js)
             qrImages: new WeakMap(),    // each QR code's picture element, kept across redraws (checkout.js)
+            otp: null, otpCards: new WeakMap(),   // the verification card open on this page, and each card's element (verify.js)
             cartCountTimer: 0,          // the badge's next read of the store's cart (cart.js)
             announcingCart: false,      // Kora is announcing her own cart change: not a store change to read
             isSessionResume: false,     // true when reconnecting to existing session
             isNavigating: false,        // true after sending 'navigating', until close
             usedCheckoutKick: false,    // true when event=checkout sent in WS URL (skip delayed cue)
+            shopperAsked: false,        // the shopper asked Kora something on this connection: no checkout cue (session.js)
             reloadAfterTurn: false,     // checkout page: reload once Kora finishes her reply to a cart change
-            turnAria: null, turnUser: null,                             // this turn's bubbles (chat.js)
+            turnAria: null, turnUser: null, cutReply: null,   // this turn's bubbles, and a reply the shopper cut short (chat.js)
             prevAria: null, prevHadUser: true, lastResetAt: 0, ariaTurns: 0,
         };
     };
@@ -164,10 +165,10 @@
     /** The hidden cue that tells Kora what's in the cart; '' for an empty or unreadable cart. */
     KreplingKora.checkoutCartCue = function (cart) {
         if (!(cart && cart.items && cart.items.length > 0)) return '';
-        var items = cart.items.map(function (i) {
-            return '"' + (i.name || i.id) + '" ×' + (i.quantity || 1);
-        }).join(', ');
         var K = KreplingKora, totals = cart.totals, total = '';
+        var items = cart.items.map(function (i) {
+            return '"' + (K.plainText(i.name) || i.id) + '" ×' + (i.quantity || 1);
+        }).join(', ');
         if (totals && totals.total_price) {
             // In the currency's own minor unit, like the cart tools (cart.js); no currency is
             // named when the store didn't send one.

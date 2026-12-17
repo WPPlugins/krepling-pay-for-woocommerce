@@ -10,18 +10,58 @@
  * defaults off, so it never affects the merchant's site otherwise.
  *
  * Mechanism: a late `template_include` filter. The order is resolved from the
- * endpoint query var and authorised with the same order-key check WooCommerce
- * uses, so guest orders can't be viewed without the key.
+ * endpoint query var and authorised the way WooCommerce authorises its own
+ * order-received page: the order key must match, a registered customer's order
+ * is only shown to that customer, and WooCommerce's email challenge is honoured
+ * (when it applies, the native page renders and asks for the email).
  */
 
+use Automattic\WooCommerce\Internal\Utilities\Users;
+
 defined('ABSPATH') || exit;
+
+if (!function_exists('krepling_order_received_can_view')) {
+    /**
+     * Whether the current visitor may see the branded page for this order.
+     *
+     * True only when the key matches, the order's customer (if any) is the
+     * logged-in user (unless the store turns that check off with WooCommerce's
+     * `woocommerce_order_received_verify_known_shoppers` filter), and
+     * WooCommerce would not ask this visitor to confirm the order email.
+     *
+     * @param WC_Order $order     Order requested by the shopper.
+     * @param string   $order_key Key supplied with the confirmation link.
+     * @return bool
+     */
+    function krepling_order_received_can_view($order, $order_key)
+    {
+        $order_key = (string) $order_key;
+        if ($order_key === '' || !hash_equals((string) $order->get_order_key(), $order_key)) {
+            return false;
+        }
+
+        $customer_id = (int) $order->get_customer_id();
+        $is_owner = $customer_id > 0 && get_current_user_id() === $customer_id;
+        if ($customer_id > 0 && !$is_owner && apply_filters('woocommerce_order_received_verify_known_shoppers', true)) {
+            return false;
+        }
+
+        // WooCommerce versions without the email challenge: only the logged-in owner
+        // gets the branded page; guests fall back to the native template.
+        if (!is_callable([Users::class, 'should_user_verify_order_email'])) {
+            return $is_owner;
+        }
+
+        return !Users::should_user_verify_order_email($order->get_id(), null, 'order-received');
+    }
+}
 
 if (!function_exists('krepling_order_received_resolve_order')) {
     /**
      * Resolve + authorise the order behind the current order-received request.
      *
-     * Mirrors WooCommerce's own guest authorisation: the order key in the URL
-     * must match the order. Returns a WC_Order or null.
+     * Mirrors WooCommerce's own authorisation (see
+     * krepling_order_received_can_view()). Returns a WC_Order or null.
      */
     function krepling_order_received_resolve_order()
     {
@@ -49,11 +89,7 @@ if (!function_exists('krepling_order_received_resolve_order')) {
             : '';
         // phpcs:enable WordPress.Security.NonceVerification.Recommended
 
-        if ($order_key === '' || !hash_equals($order->get_order_key(), (string) $order_key)) {
-            return null;
-        }
-
-        return $order;
+        return krepling_order_received_can_view($order, $order_key) ? $order : null;
     }
 }
 

@@ -50,6 +50,14 @@ $kpStateConfig = [
     ],
 ];
 $kpCfg = isset($kpStateConfig[$kpState]) ? $kpStateConfig[$kpState] : $kpStateConfig['pending'];
+// The main button under the summary (Keep shopping → the shop). Checkout Studio's thank-you copy can replace the
+// success title/subtitle and this button's label, or hide it.
+$kpCfg += [
+    'show_cta'  => true,
+    'cta_label' => __('Keep shopping', 'krepling-pay-for-woocommerce'),
+    'cta_url'   => $vm['shop_url'],
+];
+$kpCfg = (array) apply_filters('krepling_order_received_copy', $kpCfg, $kpState, $kpOrxOrder);
 
 ?><!DOCTYPE html>
 <html <?php language_attributes(); ?>>
@@ -86,8 +94,10 @@ $kpCfg = isset($kpStateConfig[$kpState]) ? $kpStateConfig[$kpState] : $kpStateCo
                     </svg>
                 <?php endif; ?>
             </span>
-            <h1 class="kp-orx__title"><?php echo esc_html($kpCfg['title']); ?></h1>
-            <p class="kp-orx__subtitle"><?php echo esc_html($kpCfg['subtitle']); ?></p>
+            <h1 class="kp-orx__title"><?php echo esc_html((string) $kpCfg['title']); ?></h1>
+            <?php if ((string) $kpCfg['subtitle'] !== '') : ?>
+                <p class="kp-orx__subtitle"><?php echo esc_html((string) $kpCfg['subtitle']); ?></p>
+            <?php endif; ?>
         </div>
 
         <section class="kp-orx__card" aria-label="<?php esc_attr_e('Order summary', 'krepling-pay-for-woocommerce'); ?>">
@@ -189,8 +199,8 @@ $kpCfg = isset($kpStateConfig[$kpState]) ? $kpStateConfig[$kpState] : $kpStateCo
         <?php if ($kpState === 'failed' && $vm['retry_url'] !== '') : ?>
             <a class="kp-orx__cta" href="<?php echo esc_url($vm['retry_url']); ?>"><?php esc_html_e('Try payment again', 'krepling-pay-for-woocommerce'); ?></a>
             <a class="kp-orx__cta kp-orx__cta--secondary" href="<?php echo esc_url($vm['shop_url']); ?>"><?php esc_html_e('Keep shopping', 'krepling-pay-for-woocommerce'); ?></a>
-        <?php else : ?>
-            <a class="kp-orx__cta" href="<?php echo esc_url($vm['shop_url']); ?>"><?php esc_html_e('Keep shopping', 'krepling-pay-for-woocommerce'); ?></a>
+        <?php elseif (!empty($kpCfg['show_cta'])) : ?>
+            <a class="kp-orx__cta" href="<?php echo esc_url((string) $kpCfg['cta_url']); ?>"><?php echo esc_html((string) $kpCfg['cta_label']); ?></a>
         <?php endif; ?>
     </main>
 </div>

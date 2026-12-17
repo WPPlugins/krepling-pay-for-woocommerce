@@ -6,7 +6,7 @@
  * LEFT and the Krepling checkout form on the RIGHT. The form is the EXACT same
  * `krepling_get_payment_markup()` the drawer renders, wrapped in a
  * `.kp-drawer .kp-fullpage` container so all drawer component styling + behaviour
- * is reused. fullpage.js relocates the summary into the left column on boot.
+ * is reused. The summary is prepared during that same render.
  *
  * Calls wp_head()/wp_footer() so WordPress + WooCommerce + the legacy-checkout
  * assets (already enqueued on is_checkout()) print normally, but renders no theme
@@ -32,10 +32,20 @@ $kp_fp_logo = (string) get_option('woocommerce_krepling_logo', '');
 $kp_fp_standard = function_exists('krepling_fullpage_checkout_is_standard_variant')
     && krepling_fullpage_checkout_is_standard_variant();
 $kp_fp_markup = '';
+// Attributes of the screen wrapper; Checkout Studio adds its `.kp-studio` classes and theme custom properties.
+$kp_fp_screen = $kp_fp_standard ? ['class' => 'kp-fullpage-screen']
+    : (array) apply_filters('krepling_fullpage_checkout_screen_attributes', ['class' => 'kp-fullpage-screen']);
 if (!$kp_fp_standard) {
+    $kp_fp_summary                     = array();
+    $kp_collect                        = static function ( Closure $render ) use ( &$kp_fp_summary ): void {
+        $kp_fp_summary[] = $render;
+    };
     $GLOBALS['krepling_drawer_render'] = true;
-    $kp_fp_markup = function_exists('krepling_get_payment_markup') ? krepling_get_payment_markup() : '';
-    unset($GLOBALS['krepling_drawer_render']);
+    try {
+        $kp_fp_markup = function_exists( 'krepling_get_payment_markup' ) ? krepling_get_payment_markup( $kp_collect ) : '';
+    } finally {
+        unset( $GLOBALS['krepling_drawer_render'] );
+    }
 }
 
 ?><!DOCTYPE html>
@@ -48,7 +58,7 @@ if (!$kp_fp_standard) {
 <body <?php body_class($kp_fp_standard ? 'kp-fullpage-body kp-fullpage-standard' : 'kp-fullpage-body'); ?>>
 <?php wp_body_open(); ?>
 
-<div class="kp-fullpage-screen">
+<div<?php foreach ($kp_fp_screen as $kp_fp_attr => $kp_fp_value) { echo ' ' . esc_attr(sanitize_key($kp_fp_attr)) . '="' . esc_attr((string) $kp_fp_value) . '"'; } ?>>
     <header class="kp-fullpage-topbar">
         <div class="kp-fullpage-topbar-inner">
             <span class="kp-fullpage-brand" style="display:inline-flex;align-items:center;gap:10px">
@@ -85,9 +95,15 @@ if (!$kp_fp_standard) {
     <main class="kp-fullpage-shell">
         <div class="kp-fullpage-grid">
             <aside class="kp-fullpage-summary-col kp-drawer kp-fullpage" data-kp-fullpage-summary aria-label="<?php esc_attr_e('Order summary', 'krepling-pay-for-woocommerce'); ?>">
-                <div class="kp-fullpage-summary-head"><?php esc_html_e('Order summary', 'krepling-pay-for-woocommerce'); ?></div>
-                <?php /* fullpage.js relocates the rendered amount hero + order summary into this slot once the checkout boots; the .kp-drawer scope keeps their styling. */ ?>
-                <div data-kp-fullpage-summary-slot></div>
+                <div class="kp-fullpage-summary-head"><?php echo esc_html((string) apply_filters('krepling_fullpage_checkout_summary_heading', __('Order summary', 'krepling-pay-for-woocommerce'))); ?></div>
+                <div data-kp-fullpage-summary-slot>
+                    <?php
+                    foreach ( $kp_fp_summary as $kp_render ) {
+                        $kp_render();
+                    }
+                    ?>
+                </div>
+                <?php do_action('krepling_fullpage_checkout_summary_after'); ?>
                 <div class="kp-fullpage-trust">
                     <span class="kp-fullpage-trust-lock" aria-hidden="true">&#128274;</span>
                     <?php
@@ -111,6 +127,7 @@ if (!$kp_fp_standard) {
                 </div>
                 <?php /* fullpage.js moves the pay button (+ secured caption) here so it pins to the bottom of the tall card. */ ?>
                 <div class="kp-fullpage-foot" data-kp-fullpage-foot></div>
+                <?php do_action('krepling_fullpage_checkout_after_actions'); ?>
 
                 <?php
                 /* Country-code picker popup for the phone identifier. The drawer

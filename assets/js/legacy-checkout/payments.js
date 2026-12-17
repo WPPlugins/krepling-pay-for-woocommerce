@@ -94,6 +94,7 @@
     // The label is re-applied on every hosted-field state change (e.g. the blur when the
     // shopper taps Pay). Rewriting it replaces the button's children mid-tap, and WebKit
     // (Safari / iOS) then drops the click, so only touch it when the text really changes.
+    var initialModel = store.getState().viewModel;
     var currentSubmitButtonLabel = submitButtonDefaultLabel;
 
     function setSubmitButtonLabel(label) {
@@ -284,29 +285,35 @@
       };
     }
 
+    /** Translated cart destination text (cart-destination.js), English fallback. */
+    function destinationText(key, fallback) {
+      var text = namespace.cartDestinationText || {};
+      return text[key] || fallback;
+    }
+
+    /** @returns {string} */
+    function payLabel() {
+      if (isBusy) return 'Please wait...';
+      var original = initialModel?.order_summary?.total;
+      var state = store.getState();
+      if (!original || state.deliveryBlocked === undefined) return submitButtonDefaultLabel;
+      return submitButtonDefaultLabel.replace(original, state.viewModel.order_summary.total);
+    }
+
     function syncSubmitButtonState() {
-      var readiness;
-      var currentState;
-      var selectedSavedCard;
-      var isDisabled;
+      if (!elements.submitButton) return;
 
-      if (!elements.submitButton) {
-        return;
-      }
-
-      readiness = getPaymentReadiness();
-      currentState = store.getState();
-      selectedSavedCard = currentState && currentState.selectedSavedCard ? currentState.selectedSavedCard : null;
-      // Layout feedback item 7: the Pay button stays clickable even when the form
-      // isn't ready — pressing it then surfaces the validation summary + per-field
-      // warnings (see submitPayment). Only a request in flight disables it.
-      isDisabled = isBusy;
+      var readiness = getPaymentReadiness();
+      // Layout feedback item 7: Pay stays clickable when the form isn't ready; pressing it
+      // shows the validation summary (see submitPayment). Only a request in flight (ours,
+      // or the cart destination update) disables it.
+      var isDisabled = isBusy || store.getState().deliveryPending === true;
 
       elements.submitButton.disabled = !!isDisabled;
       elements.submitButton.classList.toggle('is-busy', !!isBusy);
       elements.submitButton.setAttribute('aria-busy', isBusy ? 'true' : 'false');
       elements.submitButton.setAttribute('aria-disabled', isDisabled ? 'true' : 'false');
-      setSubmitButtonLabel(isBusy ? 'Please wait...' : submitButtonDefaultLabel);
+      setSubmitButtonLabel(payLabel());
 
       // Not-ready is no longer a disabled state; keep the reason for debugging only.
       elements.submitButton.classList.remove('disabled');
@@ -845,6 +852,12 @@
         requestPayload.kp_order_is_gift = '1';
       }
 
+      // Delivery instructions use the same limit as KREPLING_CHECKOUT_STUDIO_NOTE_MAX.
+      var customerNote = String($('[data-kp-customer-note]').val() || '');
+      if (customerNote.trim()) {
+        requestPayload.kp_customer_note = customerNote.slice(0, 500);
+      }
+
       // Carry the Krepling subscription selection (the hidden inputs the
       // subscription UI maintains) so the server can capture it on the order.
       // Only when the section is present (legacy checkout); harmless otherwise.
@@ -1361,6 +1374,14 @@
       return true;
     }
 
+    /** @returns {string} */
+    function paymentDestination() {
+      var state = store.getState();
+      return JSON.stringify([
+        state.selectedAddressId, state.selectedAddress, state.manualAddress, state.viewModel.order_summary
+      ]);
+    }
+
     function submitPayment() {
       var currentState = store.getState();
       var viewModel = currentState.viewModel || {};
@@ -1392,6 +1413,19 @@
         return;
       }
       clearPaymentValidationSummary();
+
+      // The details are complete but the cart total isn't confirmed for this address yet
+      // (no shipping method, update failed): say why instead of charging.
+      if (currentState.deliveryBlocked) {
+        appendPaymentDebug('payment:blocked-destination', {
+          mode: mode,
+          pending: !!currentState.deliveryPending
+        });
+        if (!currentState.deliveryPending) {
+          showError(currentState.deliveryMessage || destinationText('failed', 'Unable to update shipping.'));
+        }
+        return;
+      }
 
       appendPaymentDebug('payment:submit-attempt', {
         mode: mode,
@@ -1503,10 +1537,18 @@
         return;
       }
 
+      submitNewCard(requestPayload);
+    }
+
+    /** @param {Record<string, unknown>} requestPayload @returns {void} */
+    function submitNewCard(requestPayload) {
+      var destination = paymentDestination();
       setBusy(true);
       showStatus('Securing your card details…');
-
       hostedFields.tokenize().then(function (paymentData) {
+        if (paymentRoot.isConnected === false || store.getState().deliveryBlocked || destination !== paymentDestination()) {
+          throw new Error(destinationText('changed', 'Your address or total changed. Review your order and try again.'));
+        }
         return requestLegacyPayment($.extend({}, requestPayload, paymentData, {
           payment_source: 'new_card'
         }), 'Submitting secure payment…');
@@ -1589,7 +1631,7 @@
         $(elements.submitButton)
           .off('.kreplingLegacyPayment')
           .on('click.kreplingLegacyPayment', function () {
-            submitPayment();
+            if (!store.getState().deliveryPending) submitPayment();
           });
       }
 

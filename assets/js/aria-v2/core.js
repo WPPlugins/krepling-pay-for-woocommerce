@@ -1,5 +1,5 @@
 /**
- * Kora Voice Widget v2 — WooCommerce. Part 1 of 10: the shared namespace, the session cookie, the
+ * Kora Voice Widget v2 — WooCommerce. Part 1 of 12: the shared namespace, the session cookie, the
  * one-shot sessionStorage flags and the byte/sample helpers.
  *
  * Uses relay v2: sends { type:'navigating' } before page navigation so the Nova Sonic session
@@ -13,6 +13,8 @@
  *   aria-v2/chat.js      the chat transcript and its persistence across pages
  *   aria-v2/products.js  product cards and the suggestions under Kora's answer
  *   aria-v2/checkout.js  checking out in the chat: the order, the QR code, Paid
+ *   aria-v2/withdraw.js  withdrawing a payment code when the shopper pays here or the cart changes
+ *   aria-v2/verify.js    the verification code a payment of $300 or more needs
  *   aria-v2/cart.js      the Store API cart tools, cart sync
  *   aria-v2/navigate.js  page moves Kora makes for the shopper
  *   aria-v2/audio.js     microphone capture, playback, aloud or in words, the greeting recording
@@ -113,6 +115,14 @@
         var view   = new Uint8Array(buf);
         for (var i = 0; i < binary.length; i++) view[i] = binary.charCodeAt(i);
         return buf;
+    };
+
+    // ── Comparing words: what came back from the relay with what the widget sent (session.js, verify.js) ──
+    KreplingKora.NOT_SPOKEN_MARKS = /[\s.,!?;:'"`\u2018\u2019\u201C\u201D\u2026()\-\u2013\u2014]+/g;
+
+    /** `s` without case, spaces or punctuation. */
+    KreplingKora.plainWords = function (s) {
+        return String(s || '').toLowerCase().replace(KreplingKora.NOT_SPOKEN_MARKS, '');
     };
 
     /** The relay's own http(s) address from its WebSocket URL (wss://relay/ → https://relay); '' if it isn't one. */

@@ -873,6 +873,10 @@
     }
 
     function bindWooFieldSyncEvents() {
+      // "Hide Address": WooCommerce's own fields own the destination, so never sync it or hold Pay for it.
+      if (getCheckoutConfig().show_address_section !== false && !standardCheckoutBridgeEnabled() && !getEnclosingForm().length) {
+        namespace.bindCartDestination(paymentRoot, store, getAddressState, options.summary);
+      }
       $(document.body)
         .off('.kreplingLegacyCheckoutBridgeSync')
         .on(

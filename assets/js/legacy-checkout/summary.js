@@ -2,17 +2,12 @@
   var namespace = window.KreplingLegacyCheckout = window.KreplingLegacyCheckout || {};
 
   function createSummaryController(options) {
-    var summaryRoot = options.summaryRoot;
+    var scope = options.rootElement.closest('.kp-fullpage-grid') || options.rootElement;
+    var summaryRoot = scope.querySelector('.kp-legacy-checkout__section--summary');
     var api = options.api || namespace.api;
     var store = options.store;
-    var currencySelect = summaryRoot ? summaryRoot.querySelector('[data-kp-summary-currency]') : null;
-
-    if (!currencySelect) {
-      currencySelect = document.querySelector('[data-kp-summary-currency]');
-    }
-
     var elements = {
-      currencySelect: currencySelect,
+      currencySelect: scope.querySelector('[data-kp-summary-currency]') || document.querySelector('[data-kp-summary-currency]'),
       currencyControl: document.querySelector('[data-kp-summary-currency-control]'),
       currencyToggle: document.querySelector('[data-kp-summary-currency-toggle]'),
       currencyMenu: document.querySelector('[data-kp-summary-currency-menu]'),
@@ -169,6 +164,35 @@
       }
 
       syncPanelHeight();
+    }
+
+    /** @param {string} amount @returns {void} */
+    function showShipping(amount) {
+      var charge = summaryRoot.querySelector('[data-kp-summary-row-value="shipping"]');
+      var free = summaryRoot.querySelector('[data-kp-summary-row-free="shipping"]');
+      free.hidden = Number(amount) !== 0;
+      charge.hidden = !free.hidden;
+      charge.previousElementSibling.hidden = !free.hidden || amount === '—';
+      charge.textContent = amount;
+    }
+
+    /** @param {Record<string, string>} amounts @returns {void} */
+    function showCartTotals(amounts) {
+      ['tax', 'discount'].forEach(function (key) {
+        var value = summaryRoot.querySelector('[data-kp-summary-row-value="' + key + '"]');
+        value.closest('div').hidden = Number(amounts[key]) === 0;
+      });
+      showShipping(amounts.shipping);
+      updateTotals(amounts, elements.totalCurrency.textContent);
+
+      // The full-page layout moves the amount and summary out of the form together.
+      var section = summaryRoot.closest('[data-kp-fullpage-summary], .kp-legacy-checkout');
+      var hero = section?.querySelector('[data-kp-amount-hero]');
+      if (!hero) return;
+      var fraction = hero.querySelector('.kp-legacy-checkout__amount-frac');
+      var parts = amounts.total.split('.');
+      hero.querySelector('.kp-legacy-checkout__amount-whole').textContent = fraction ? parts[0] : amounts.total;
+      if (fraction) fraction.textContent = parts[1] ? '.' + parts[1] : '';
     }
 
     function syncPanelHeight() {
@@ -421,6 +445,9 @@
         return;
       }
 
+      store.subscribe(function (state) {
+        if (state.deliveryBlocked) showShipping('—');
+      });
       syncPanelHeight();
 
       if (!elements.currencySelect) {
@@ -439,7 +466,8 @@
     }
 
     return {
-      bind: bind
+      bind: bind,
+      showCartTotals: showCartTotals
     };
   }
 

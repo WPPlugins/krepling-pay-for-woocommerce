@@ -4,7 +4,7 @@ Tags: payments, checkout, woocommerce, subscriptions, wallet
 Requires at least: 6.5
 Tested up to: 7.0
 Requires PHP: 8.0
-Stable tag: 1.3.11
+Stable tag: 1.3.13
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 Requires WooCommerce: 8.2
@@ -43,6 +43,23 @@ What data is sent and when:
 * When the merchant configures or uses the plugin, the plugin may send merchant credentials and site information such as Merchant ID, Secret Key, site URL, and plugin version to Krepling services in order to authenticate requests and return configuration needed by the plugin
 * When a customer uses checkout, login, wallet, or account-management features, the plugin may send customer-entered data needed to complete that action, such as name, email address, phone number, OTP code, shipping address, billing address, cart and order details, and payment-related data
 * This data is sent only when the related feature is used
+
+Terms of Service:
+* https://pay.krepling.com/terms-of-service/
+
+Privacy Policy:
+* https://pay.krepling.com/privacy-policy/
+
+= Krepling Checkout Studio (https://services.krepling.com) =
+
+What the service is used for:
+* Reading the checkout design the merchant published in the Krepling merchant portal (Checkout Studio), so the store's checkout page can show it
+* Telling the merchant portal which published design the store shows (or why it could not show it)
+
+What data is sent and when:
+* When a shopper opens the checkout page, at most once every 30 seconds, the plugin asks Krepling services for the merchant's live published design. The request carries the merchant's Krepling services token (issued for the merchant's Merchant ID and Secret Key, with the site URL and plugin version) and the number of the design the store already has. No shopper data is sent
+* When the store starts showing a new design, or cannot show one, it sends a receipt in the background: the design number and its fingerprint (digest), applied or rejected with a short reason code, the plugin version and the configured checkout display mode, again with the merchant's services token. No shopper data is sent
+* Nothing is sent when the merchant has not connected the plugin (no Merchant ID / Secret Key)
 
 Terms of Service:
 * https://pay.krepling.com/terms-of-service/
@@ -174,13 +191,21 @@ Deactivate and delete the plugin from the WordPress Plugins page.
 
 == Changelog ==
 
+= 1.3.13 =
+
+* Checkout Studio: when the merchant publishes a checkout design in the Krepling merchant portal, the store's checkout page shows it (colours, fonts, corner radius, store header, section headings and order, pay button label, delivery instructions, custom text, trust badges, free-shipping progress, thank-you message), on the full-page checkout whatever display mode is set; withdrawing it brings the configured checkout back. Payments, totals, coupons, shipping and address search are unchanged
+* Checkout Studio: the store checks every design before showing it and keeps its standard checkout if the design isn't valid or the checkout page uses the WooCommerce checkout block, and tells the merchant portal which design it shows
+* Delivery instructions entered on the checkout are saved as the order's customer note
+* Kora: the merchant portal's "What Kora knows" can count the products Kora can offer (published, not hidden from the catalogue, in stock, priced) and read the store's information pages that its menus link to
+* Kora: the voice relay reads the catalogue with the store's own read key, so switching Kora off closes the catalogue to the page token; Kora's store answers are never kept by a page cache
+* Kora: the catalogue the relay asks for is built once and reused until a product changes, and the portal's Re-sync reads it a page at a time
+* Kora: a store that never chose where Kora appears keeps her on the checkout only after this update, as before; a store set up from now on starts with her on every page, the merchant portal's default
+
 = 1.3.11 =
 
 * Kora: the new storefront design (launcher, panel, Start, messages, composer), and the QR code and Paid in the chat; Kora answers aloud only when the shopper last spoke to her
 * Kora: the checkout cue's currency, cart reads on stores in a subfolder or with plain permalinks, and pages with blocked storage are fixed
 * Kora: the widget is split into parts and locked once it starts, so other scripts on the page can't change it
-* Checkout: updated secure card fields for card payments
-* Checkout: clearer message when a card is declined in the drawer checkout
 
 = 1.3.10 =
 
@@ -265,8 +290,8 @@ Deactivate and delete the plugin from the WordPress Plugins page.
 
 == Upgrade Notice ==
 
-= 1.3.11 =
-Updated card fields at checkout, and Kora's new storefront design.
+= 1.3.13 =
+Checkout Studio designs from the Krepling merchant portal, and Kora reads your catalogue and store pages more reliably.
 
 = 1.3.7 =
 Cleaner card fields and error messages at checkout.

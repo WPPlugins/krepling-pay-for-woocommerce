@@ -711,8 +711,8 @@
         return;
       }
 
-      // Keep one stable mobile keyboard while the smart field changes mode.
-      elements.input.setAttribute('inputmode', 'text');
+      // Only the dedicated guest email input needs an email keyboard.
+      elements.input.setAttribute('inputmode', elements.input.type === 'email' ? 'email' : 'text');
 
       if (mode === 'phone') {
         ensurePhonePlugin();
@@ -721,7 +721,7 @@
       } else {
         destroyPhoneMask();
         elements.input.setAttribute('autocomplete', 'email');
-        elements.input.setAttribute('placeholder', 'e.g. john.doe@example.com');
+        elements.input.setAttribute('placeholder', elements.input.getAttribute('data-guest-email') || 'e.g. john.doe@example.com');
       }
 
       $root.removeClass('is-unknown is-email is-phone is-recognized is-unrecognized').addClass('is-' + mode);

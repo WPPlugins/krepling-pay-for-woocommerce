@@ -1,5 +1,5 @@
 /**
- * Kora Voice Widget v2 — part 9 of 10: the relay WebSocket (connect, end), the messages the relay
+ * Kora Voice Widget v2 — part 11 of 12: the relay WebSocket (connect, end), the messages the relay
  * sends, and the voice and text controls. See aria-v2/core.js for the layout.
  */
 (function () {
@@ -29,25 +29,27 @@
         try { msg = JSON.parse(event.data); } catch (e) { return; }   // not a relay frame: nothing to do
 
         switch (msg.type) {
-            case 'session_init':
-                // Store sessionId in cookie so next page can reconnect to same session
+            case 'session_init':   // a new relay session: in the cookie, so the next page reconnects to it
                 if (msg.sessionId) K.setSessionCookie(msg.sessionId);
+                K.withdrawEarlierQr(msg.sessionId);
                 break;
             case 'audio':
                 if (msg.data) K.onKoraAudio(K.base64ToArrayBuffer(msg.data));
                 break;
             case 'transcript': K.onTranscript(msg); break;
             case 'command':    K.runCommand(msg); break;
-            case 'barge_in':   K.stopAudioPlayback(); break;
+            case 'barge_in':   K.stopAudioPlayback(); K.state.cutReply = null; break;   // after her last words (chat.js)
             case 'turn_reset': K.onTurnReset(); break;
             case 'error':
-                K.showProblem('snag', 'relay error: ' + (msg.message || '(no message)'));
+                if (msg.message === K.KORA_OFF) K.koraOff();
+                else K.showProblem('snag', 'relay error: ' + (msg.message || '(no message)'));
                 break;
             case 'session_end':
                 K.clearSessionCookie();
                 K.endSession();
+                if (msg.message === K.KORA_OFF) K.koraOff();
                 break;
-            case 'ready':      K.onReady(); break;
+            case 'ready':      K.resendCancels(); K.onReady(); break;
             case 'product':    K.onProduct(msg); break;
             case 'followups':  K.onFollowups(msg); break;
         }
@@ -55,9 +57,11 @@
 
     KreplingKora.onTranscript = function (msg) {
         var K = KreplingKora;
-        if (msg.role !== 'user') { K.addMsg(msg.text, 'aria'); K.endThinkingInWords(); return; }
+        // Words of the reply the shopper cut short go above their message, and Kora is still thinking about it.
+        if (msg.role !== 'user') { var late = !!K.cutReply(); K.addMsg(msg.text, 'aria'); if (!late) K.endThinkingInWords(); return; }
         // Filter hidden system cues — don't show in transcript
         if (msg.text && msg.text.substring(0, 8) === '[SYSTEM:') return;
+        K.state.shopperAsked = true;
         if (K.isSpoken(msg.text, msg.fragment)) K.replyAloud();
         K.addMsg(msg.text, 'user', msg.fragment === true);
         if (K.state.voiceState === 'live') K.thinkAfterPause();
@@ -65,12 +69,9 @@
 
     // Gemini marks the words it heard (fragment). Nova Sonic also sends back what was typed, so words
     // that are just what the widget last sent were not spoken.
-    KreplingKora.NOT_SPOKEN_MARKS = /[\s.,!?;:'"`\u2018\u2019\u201C\u201D\u2026()\-\u2013\u2014]+/g;
-
     KreplingKora.isSpoken = function (text, fragment) {
-        var K = KreplingKora, plain = function (s) { return String(s || '').toLowerCase().replace(K.NOT_SPOKEN_MARKS, ''); };
-        var said = plain(text);
-        return !!fragment || (said !== '' && said !== plain(K.state.lastSentText));
+        var K = KreplingKora, said = K.plainWords(text);
+        return !!fragment || (said !== '' && said !== K.plainWords(K.state.lastSentText));
     };
 
     // The shopper's words arrive in pieces while they talk, and nothing says when they've finished, so
@@ -107,6 +108,10 @@
             K.handleInitiatePayment(args);
         } else if (msg.name === 'payment_confirmed') {
             K.handlePaymentConfirmed(args);
+        } else if (K.OTP_COMMANDS.indexOf(msg.name) !== -1) {
+            K.onOtpCommand(msg.name, args);
+        } else if (msg.name === 'payment_cancelled') {
+            K.onPaymentCancelled(args);
         }
     };
 
@@ -144,6 +149,7 @@
         // The card-number warning is the fixed line under the field now (the design), not a message.
         S.isSessionResume = false;
         var sentWaiting = S.pendingTexts.length > 0;
+        S.shopperAsked = sentWaiting;   // this connection's start: what waited to go was asked while connecting
         while (S.pendingTexts.length > 0) {
             K.sendTextViaWS(S.pendingTexts.shift());
         }
@@ -154,14 +160,15 @@
 
     // Checkout page: send silent system cue so Kora proactively offers QR.
     // Express checkout: relay pre-generates QR via &express=1 — no text cue needed.
-    // Non-express without checkout kick: send shopper-on-checkout cue.
-    // Suppressed when Kora navigated here via navigate_to_page("checkout") —
-    // conversation already has context; avoid double-speech on arrival.
+    // Non-express without checkout kick: send shopper-on-checkout cue, unless the shopper asked first
+    // (typed, a button, Ask again or spoke): Kora answered twice, and her second reply took the order's
+    // pay buttons (QA, 10 Dec). Suppressed when Kora navigated here via navigate_to_page("checkout").
     KreplingKora.cueCheckout = function () {
         var K = KreplingKora, S = K.state;
         var suppressCue = K.takeSessionFlag(K.SK_SUPPRESS_CUE);
         if (!suppressCue && !S.usedCheckoutKick) {
             setTimeout(function () {
+                if (S.shopperAsked) return;
                 K.sendTextViaWS('[SYSTEM: shopper on checkout]');
             }, K.CHECKOUT_CUE_DELAY_MS);
         }
@@ -169,16 +176,29 @@
     };
 
     // ── WebSocket connect/disconnect ───────────────────────────────────────────
+    // page_type / page_product: where the shopper is (set per page load by PHP), so the relay
+    // can record where questions Kora couldn't answer were asked. Sent on every connect,
+    // including the sessionId reconnect after a navigation.
+    KreplingKora.pageContextQuery = function () {
+        var cfg = KreplingKora.cfg;
+        var query = cfg.pageType ? '&page_type=' + encodeURIComponent(cfg.pageType) : '';
+        if (cfg.pageType === 'product' && cfg.pageProduct) {
+            query += '&page_product=' + encodeURIComponent(cfg.pageProduct);
+        }
+        return query;
+    };
+
     KreplingKora.relayUrl = function (kickEvent, isExpress) {
         var K = KreplingKora, cfg = K.cfg;
         var url = (cfg.relayUrl || '').replace(/\/$/, '') + '?token=' + encodeURIComponent(cfg.token);
-        // caps=cart: this widget answers get_cart and remove_from_cart with a quantity. cards: it shows
-        // the products Kora names, and suggestions under her answer (products.js). account: it opens the
-        // store's My account page (navigate.js), so it is declared only when the store has one; the relay
-        // offers that page only to widgets that declare it (Benny's review of relay #1, M4).
-        // scope: the pages Kora is on, so she doesn't send the shopper somewhere without her.
-        url += '&caps=cart,cards' + (cfg.accountUrl ? ',account' : '');
+        // caps=cart: this widget answers get_cart and remove_from_cart with a quantity. cards: it shows the products
+        // Kora names, and suggestions under her answer (products.js). account: it opens the store's My account page
+        // (navigate.js), so it is declared only when the store has one; the relay offers that page only to widgets
+        // that declare it (Benny's review of relay #1, M4). otp: it has the code card (verify.js), so Kora asks for
+        // the code there, not in the chat box (Benny, 10 Dec). scope: the pages Kora is on, so she stays with them.
+        url += '&caps=cart,cards' + (cfg.accountUrl ? ',account' : '') + ',otp';
         if (cfg.scope) url += '&scope=' + encodeURIComponent(cfg.scope);
+        url += K.pageContextQuery();
         return url + K.connectEventQuery(kickEvent, isExpress);
     };
 
@@ -201,7 +221,7 @@
 
     KreplingKora.connect = function (withMic, kickEvent, isExpress) {
         var K = KreplingKora;
-        if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+        if (K.state.koraOff || (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING))) return;
         K.setVoiceState('connecting');
 
         var micPromise = withMic ? K.startMic() : Promise.resolve();
@@ -289,6 +309,7 @@
     KreplingKora.retry = function () {
         var K = KreplingKora, S = K.state, last = S.transcripts[S.transcripts.length - 1];
         var question = last && last.role === 'user' ? last.words || last.text : '';
+        if (question) S.shopperAsked = true;
         S.card = '';
         K.renderTranscripts();
         if (K.relayOpen()) {
@@ -315,6 +336,7 @@
         }
         K.stopMic();
         K.stopAudioPlayback();
+        K.closeOtp();   // nothing waits for a code any more
         K.setVoiceState('idle');
     };
 
@@ -327,11 +349,9 @@
     /** The shopper's message: `text` in the chat, and `words` (when they say more, as a card's button does) to Kora. */
     KreplingKora.sendTextMessage = function (text, words) {
         var K = KreplingKora, S = K.state, said = words || text;
-        if (!text) return;
-        // Typed words always go at the end, in a bubble of their own.
-        K.startNewTurn();
-        S.prevHadUser = true;
-        S.turnUser = null;
+        if (!text || S.koraOff) return;
+        S.shopperAsked = true;
+        K.startShopperTurn();   // typed words always go at the end, in a bubble of their own (chat.js)
         K.addMsg(text, 'user');
         if (said !== text && S.turnUser) S.turnUser.words = said;   // "Ask again" asks the same
         // The message moves up into the chat.
@@ -387,7 +407,7 @@
 
     /** The mic turns into the send button while there's text in the field, and back when it's empty. */
     KreplingKora.noteTyping = function () {
-        KreplingKora.el.composer.classList.toggle('has-text', KreplingKora.el.typeInput.value.trim() !== '');
+        KreplingKora.setComposerText(KreplingKora.el.typeInput.value.trim() !== '');
     };
 
     /**
@@ -403,8 +423,7 @@
         S.pendingTexts = [];
         S.turnAria = null; S.turnUser = null; S.prevAria = null; S.prevHadUser = true; S.ariaTurns = 0;
         K.saveTranscript();
-        K.renderTranscripts();
-        K.playGreeting();
+        K.showFreshStart();
     };
 
     // ── "End this chat?" ───────────────────────────────────────────────────────
@@ -470,7 +489,9 @@
             if (e.target.closest('[data-kora-action="mic-retry"]')) K.retryMic();
             K.onProductAction(e.target.closest('[data-kora-product]'));
             K.onCheckoutAction(e.target.closest('[data-kora-action]'));
+            K.onOtpAction(e.target.closest('[data-kora-action]'));
         });
+        el.chatEl.addEventListener('keydown', K.onOtpKey);
         el.cartBtn.addEventListener('click', K.openCart);
     };
 

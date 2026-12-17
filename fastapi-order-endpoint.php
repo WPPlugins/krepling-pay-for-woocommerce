@@ -1,12 +1,14 @@
 <?php
 defined('ABSPATH') || exit;
 
+require_once __DIR__ . '/inc/woo-maps-proxy.php';
+
 function krepling_register_public_rest_routes()
 {
     register_rest_route('krepling/v1', '/public-service-token', array(
         'methods'  => 'POST',
         'callback' => 'krepling_public_service_token_endpoint',
-        'permission_callback' => 'krepling_verify_public_service_token_request',
+        'permission_callback' => 'krepling_woo_maps_verify_origin',
     ));
 
     register_rest_route('krepling/v1', '/hosted-fields-auth', array(
@@ -57,23 +59,41 @@ function krepling_verify_public_service_token_request(WP_REST_Request $request)
     return true;
 }
 
-function krepling_public_service_token_endpoint(WP_REST_Request $request)
-{
-    $bundle = krepling_services_get_public_maps_token(false);
+/**
+ * Issue the existing Maps bearer with its same-origin destination.
+ *
+ * @param WP_REST_Request $request WordPress REST callback request.
+ */
+function krepling_public_service_token_endpoint( WP_REST_Request $request ): WP_REST_Response|WP_Error {
+	$scope = krepling_woo_maps_store_scope();
+	if ( null === $scope ) {
+		return krepling_woo_maps_error( 403 );
+	}
 
-    if (is_wp_error($bundle)) {
-        return new WP_REST_Response(array(
-            'status'     => 502,
-            'message'    => $bundle->get_error_message(),
-            'error_data' => $bundle->get_error_data(),
-        ), 502);
-    }
+	$bundle = krepling_services_get_public_maps_token( false );
+	if ( is_wp_error( $bundle ) ) {
+		$error_data = (array) $bundle->get_error_data();
+		$status     = (int) ( $error_data['status_code'] ?? 0 );
+		return krepling_woo_maps_error( in_array( $status, array( 401, 403 ), true ) ? 403 : 502 );
+	}
 
-    return new WP_REST_Response(array(
-        'token'      => (string) $bundle['token'],
-        'expires_at' => (int) $bundle['expires_at'],
-        'maps_base'  => trailingslashit(krepling_services_get_base()) . 'maps',
-    ), 200);
+	$token      = (string) $bundle['token'];
+	$expires_at = (int) $bundle['expires_at'];
+	if ( krepling_woo_maps_store_scope() !== $scope ) {
+		return krepling_woo_maps_error( 403 );
+	}
+	if ( ! krepling_woo_maps_bind_token( $token, $scope, $expires_at ) ) {
+		return krepling_woo_maps_error( 503 );
+	}
+
+	return new WP_REST_Response(
+		array(
+			'token'      => $token,
+			'expires_at' => $expires_at,
+			'maps_base'  => add_query_arg( 'rest_route', '/krepling/v1/maps', home_url( '/' ) ),
+		),
+		200
+	);
 }
 
 function krepling_hosted_fields_auth_endpoint(WP_REST_Request $request)

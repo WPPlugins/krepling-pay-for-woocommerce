@@ -95,7 +95,10 @@ if (!function_exists('krepling_fullpage_checkout_active')) {
         // Drawer mode can't place a subscription cart either (the drawer submits on its
         // own); on the checkout page those carts get the same full-page layout (MP-P-08).
         $isDrawerSubscription = $mode === 'drawer' && krepling_fullpage_checkout_requires_standard_form();
-        if (!$modeIsFullPage && !$isHostedRequest && !$isHostedSubscription && !$isDrawerSubscription) {
+        // Something else may require the full page whatever the mode (Checkout Studio: a live publication renders
+        // the checkout page as the full page, inc/checkout-studio/render.php).
+        $isForced = (bool) apply_filters('krepling_fullpage_checkout_forced', false);
+        if (!$modeIsFullPage && !$isHostedRequest && !$isHostedSubscription && !$isDrawerSubscription && !$isForced) {
             return false;
         }
 

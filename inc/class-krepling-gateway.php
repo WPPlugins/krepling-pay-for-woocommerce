@@ -156,11 +156,21 @@ class WC_Krepling_Gateway extends WC_Payment_Gateway
         );
     }
 
+    /**
+     * Whether this save leaves Krepling Pay switched on. The keys are only needed then: a store that has Krepling
+     * Pay off (Kora only, or another gateway) must still be able to save these settings (KRPL-878).
+     */
+    private function saving_as_enabled()
+    {
+        $posted = $this->get_post_data();
+        return !empty($posted[$this->get_field_key('enabled')]);
+    }
+
     public function validate_merchant_id_field($key, $value)
     {
-        if (empty($value)) {
-            WC_Admin_Settings::add_error('The merchant id is required.');
-            $value = '';
+        $value = trim((string) $value);
+        if ($value === '' && $this->saving_as_enabled()) {
+            WC_Admin_Settings::add_error(__('The merchant id is required.', 'krepling-pay-for-woocommerce'));
         }
 
         return $value;
@@ -175,7 +185,7 @@ class WC_Krepling_Gateway extends WC_Payment_Gateway
 
         // The field is rendered empty (the saved secret is never echoed), so blank means "keep it".
         $saved = trim((string) $this->get_option('secret_id'));
-        if ($saved === '') {
+        if ($saved === '' && $this->saving_as_enabled()) {
             WC_Admin_Settings::add_error(__('The Secret Id is required.', 'krepling-pay-for-woocommerce'));
         }
 

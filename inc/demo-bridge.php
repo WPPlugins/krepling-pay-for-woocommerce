@@ -78,17 +78,36 @@ if (!function_exists('krepling_demo_bridge_save_logo_data_url')) {
 
 
 
+if (!function_exists('krepling_demo_bridge_keep_kora_store_key')) {
+    /**
+     * Keeps the store-read key the gateway sent with a Kora push (relay_store_key, see KREPLING_ARIA_STORE_KEY_HEADER
+     * in aria-auth.php). A push without one (an older gateway) or with a malformed one leaves the saved key as it is.
+     */
+    function krepling_demo_bridge_keep_kora_store_key(array $kora, array &$settings)
+    {
+        $store_key = isset($kora['relay_store_key']) ? (string) $kora['relay_store_key'] : '';
+        if (preg_match(KREPLING_ARIA_STORE_KEY_PATTERN, $store_key)) {
+            $settings[KREPLING_ARIA_STORE_KEY_SETTING] = $store_key;
+        }
+    }
+}
+
 if (!function_exists('krepling_demo_bridge_sync_kora')) {
     /**
      * Applies a Kora publish to the local widget settings. The gateway owns this
      * store's voice-relay record (it creates/updates it server-side) and passes
      * the relay token and URL here; the store never calls the relay itself.
+     *
+     * Every push keeps the store-read key it carries, Kora on or off: the relay reads the store with it for the
+     * merchant portal's "What Kora knows" and "Try as a shopper" before Kora goes live. Switched off, the widget stays
+     * off and the relay token is left as it is. A push without a scope gets the default (KREPLING_ARIA_DEFAULT_SCOPE).
      */
     function krepling_demo_bridge_sync_kora(array $kora, array &$settings)
     {
         $enabled = !empty($kora['enabled']);
         $settings['aria_enabled'] = $enabled ? 'yes' : 'no';
-        $settings['aria_scope']   = sanitize_text_field((string) ($kora['scope'] ?? 'checkout'));
+        $settings['aria_scope']   = sanitize_text_field((string) ($kora['scope'] ?? KREPLING_ARIA_DEFAULT_SCOPE));
+        krepling_demo_bridge_keep_kora_store_key($kora, $settings);
 
         if (!$enabled) {
             return ['enabled' => false];

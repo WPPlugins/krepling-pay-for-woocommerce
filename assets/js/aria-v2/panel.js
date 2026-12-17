@@ -1,5 +1,5 @@
 /**
- * Kora Voice Widget v2 — part 2 of 10: the launcher and panel DOM, the launcher stepping
+ * Kora Voice Widget v2 — part 2 of 12: the launcher and panel DOM, the launcher stepping
  * aside on checkout, the voice state the panel shows and the feedback toast.
  * See aria-v2/core.js for the layout.
  */
@@ -75,7 +75,7 @@
                         '<button class="kora-mic" aria-label="Start voice">' + K.icon('mic', 16) +
                             '<span class="kora-mic__rings" aria-hidden="true"><i></i><i></i><i></i></span>' +
                         '</button>' +
-                        '<button class="kora-send" aria-label="Send" tabindex="-1">' + K.icon('arrowUp', 16) + '</button>' +
+                        '<button class="kora-send" aria-label="Send" tabindex="-1" aria-hidden="true">' + K.icon('arrowUp', 16) + '</button>' +
                     '</div>' +
                 '</div>' +
                 '<p class="kora-foot-note">' + K.icon('shield', 12) + 'Kora never asks for card numbers or passwords.</p>' +
@@ -116,7 +116,9 @@
         panel.id = 'kora-panel';
         panel.setAttribute('role', 'dialog');
         panel.setAttribute('aria-label', 'Kora');
+        panel.setAttribute('tabindex', '-1');   // can take the keyboard itself on open (openPanel), but Tab passes it by
         panel.innerHTML = K.panelTopHtml() + K.panelBodyHtml() + K.confirmHtml();
+        panel.addEventListener('keydown', function (e) { K.onPanelKey(e); });
         document.body.appendChild(panel);
 
         K.el = K.elementRefs(launcher, panel);
@@ -142,6 +144,28 @@
             confirmEndBtn:  panel.querySelector('.kora-confirm__end'),
             confirmXBtn:    panel.querySelector('.kora-confirm__x'),
         };
+    };
+
+    /**
+     * The mic and Send share one spot, and only one shows: Send while there's text in the field. The other one is
+     * see-through and can't be clicked (kora-panel.css), so it is also taken out of the tab order and hidden from
+     * screen readers: the keyboard only meets the button on screen (Benny's QA, C8: the hidden Send measured 19×19).
+     */
+    KreplingKora.setComposerText = function (hasText) {
+        var K = KreplingKora, el = K.el;
+        el.composer.classList.toggle('has-text', hasText);
+        K.setButtonShown(el.sendBtn, hasText);
+        K.setButtonShown(el.micBtn, !hasText);
+    };
+
+    KreplingKora.setButtonShown = function (button, shown) {
+        if (shown) {
+            button.removeAttribute('tabindex');
+            button.removeAttribute('aria-hidden');
+        } else {
+            button.setAttribute('tabindex', '-1');
+            button.setAttribute('aria-hidden', 'true');
+        }
     };
 
     // ── Launcher on checkout ───────────────────────────────────────────────────
@@ -206,22 +230,120 @@
             K.state.greeted = true;
             K.playGreeting();
         }
-        if (window.matchMedia && window.matchMedia('(hover: hover)').matches) {
-            setTimeout(function () { el.typeInput.focus(); }, K.FOCUS_DELAY_MS);
-        }
+        // With a mouse the field takes the keyboard. On touch screens it doesn't, as that would bring up the on-screen
+        // keyboard, so the panel itself does: with nothing in it focused, Tab went to the page behind the sheet
+        // (Benny's QA, 11 Dec, 390 px).
+        var hover = window.matchMedia && window.matchMedia('(hover: hover)').matches;
+        setTimeout(function () { (hover ? el.typeInput : el.panel).focus(); }, K.FOCUS_DELAY_MS);
+        K.markModal();
     };
 
     KreplingKora.closePanel = function () {
-        var K = KreplingKora, S = K.state;
+        var K = KreplingKora, S = K.state, hadFocus = K.el.panel.contains(document.activeElement);
         S.panelOpen = false;
         K.el.panel.classList.remove('is-open');
-        K.el.launcher.style.display = '';
+        K.el.launcher.style.display = S.koraOff ? 'none' : '';   // Kora switched off: no way back in on this page
+        // The keyboard goes back to the launcher, which brings the panel back, instead of to the top of the page with
+        // the panel gone (Benny's QA, C8). Only when the keyboard was in the panel, and not with Kora switched off.
+        if (hadFocus && !S.koraOff) K.el.launcher.focus();
+        K.markModal();
         // Closing ends the session, so a snag or offline card no longer applies; a blocked mic still does.
         if (S.card && S.card !== 'mic') {
             S.card = '';
             K.renderTranscripts();
         }
         if (S.voiceState !== 'idle') K.endSession();
+    };
+
+    /**
+     * Keys in the panel. Esc closes it as the × does, so while Kora is listening "End this chat?" asks first (Benny's
+     * QA, C8). Not inside that question, which takes Esc as Keep chatting itself, nor while it's open, nor while an
+     * input method is composing, where Esc cancels the composition. Tab stays in the open panel (markModal).
+     */
+    KreplingKora.onPanelKey = function (e) {
+        var K = KreplingKora, el = K.el;
+        if (e.key === 'Tab') K.keepTabInside(e);
+        if (e.key !== 'Escape' || e.isComposing || el.confirm.classList.contains('is-open')) return;
+        if (e.target && e.target.closest && e.target.closest('.kora-confirm')) return;
+        e.preventDefault();
+        K.endChatThen(K.closePanel, el.closeBtn);
+    };
+
+    // ── The open panel as a modal dialog ──
+    // While it's open the panel is a modal dialog at every width: aria-modal, and Tab stays in it (Benny's QA, C8, as
+    // he asked; user decision, 11 Dec). On a desktop the page beside it stays visible, but screen readers and the
+    // keyboard keep to the panel until it closes.
+    KreplingKora.TAB_STOPS = 'button, textarea, input, select, a[href], [tabindex]';
+
+    /** aria-modal while the panel is open: set on open, taken off on close. */
+    KreplingKora.markModal = function () {
+        var K = KreplingKora, panel = K.el.panel;
+        if (K.state.panelOpen) panel.setAttribute('aria-modal', 'true');
+        else panel.removeAttribute('aria-modal');
+    };
+
+    /** What Tab can reach in the panel: on screen, not taken out of the tab order, not in "End this chat?" while it's shut. */
+    KreplingKora.tabStops = function () {
+        var K = KreplingKora;
+        return Array.prototype.filter.call(K.el.panel.querySelectorAll(K.TAB_STOPS), function (node) {
+            return !node.disabled && node.getAttribute('tabindex') !== '-1' && node.getClientRects().length > 0 &&
+                !node.closest('.kora-confirm:not(.is-open)');
+        });
+    };
+
+    /**
+     * Tab and Shift+Tab move to the panel's next and previous stop, going round at the ends. The widget moves the
+     * keyboard itself rather than leaving it to the browser, whose order differs: Safari's Tab skips buttons, so it
+     * never reached the last stop and went on from the field to the page behind (Benny's QA, 11 Dec, WebKit).
+     */
+    KreplingKora.keepTabInside = function (e) {
+        var stops = KreplingKora.tabStops();
+        if (!stops.length) return;
+        e.preventDefault();
+        KreplingKora.nextStop(stops, document.activeElement, e.shiftKey).focus();
+    };
+
+    KreplingKora.DOC_FOLLOWING = 4;   // Node.DOCUMENT_POSITION_FOLLOWING: `node` comes after (or inside) the one asked
+
+    /**
+     * The stop after `at` (before it when `back`), going round at the ends. `at` may be no stop: the panel itself
+     * (focused on open on touch screens), or a button that has just turned off. Then the page order decides.
+     */
+    KreplingKora.nextStop = function (stops, at, back) {
+        var i = stops.indexOf(at), n = stops.length;
+        if (i !== -1) return stops[(i + (back ? n - 1 : 1)) % n];
+        var after = stops.filter(function (node) {
+            return at.compareDocumentPosition(node) & KreplingKora.DOC_FOLLOWING;
+        });
+        if (!back) return after[0] || stops[0];
+        return n > after.length ? stops[n - after.length - 1] : stops[n - 1];
+    };
+
+    // ── Kora switched off ──────────────────────────────────────────────────────
+    // The relay's words when the merchant has switched Kora off: on a new connection (error), at the shopper's next
+    // turn in an open one (session_end) and from /api/v2/start (404). The plugin leaves the widget out of the next page.
+    KreplingKora.KORA_OFF = 'Kora is not live on this store';
+    KreplingKora.KORA_OFF_CLOSE_MS = 3000;   // time to read her last line before the panel closes
+
+    /**
+     * Kora was switched off: her last line says so, then the panel closes and the launcher goes for this page, with no
+     * reconnect or retry (connect and sendTextMessage check state.koraOff). The line is not saved with the chat.
+     * Benny's 17 Dec list (a should); the moment to read the line before the close was the user's choice (10 Dec).
+     */
+    KreplingKora.koraOff = function () {
+        var K = KreplingKora, S = K.state;
+        if (S.koraOff) return;
+        S.koraOff = true;
+        K.clearSessionCookie();
+        if (!S.panelOpen) {
+            K.el.launcher.style.display = 'none';
+            return;
+        }
+        K.startNewTurn();
+        S.card = '';
+        S.transcripts.push({ role: 'aria', text: K.KORA_OFF });
+        K.renderTranscripts();
+        setTimeout(function () { if (S.panelOpen) K.closePanel(); }, K.KORA_OFF_CLOSE_MS);
     };
 
     // ── Voice state: the header's status line ──────────────────────────────────

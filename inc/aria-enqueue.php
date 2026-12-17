@@ -1,6 +1,9 @@
 <?php
 if (!defined('ABSPATH')) exit;
 
+require_once __DIR__ . '/aria-scope.php';
+require_once __DIR__ . '/aria-page-context.php';
+
 /**
  * Kora voice relay URL. A relay token only works on the relay that issued it, so
  * the URL the gateway sent with the token (last Kora publish) wins; a
@@ -19,8 +22,9 @@ function krepling_aria_relay_url($settings = null) {
 }
 
 // The v2 widget's parts (assets/js/aria-v2/), in the order they're printed; the boot (aria-v2.js) comes after them.
-// Its own list (KreplingKora.PARTS) and the widget tests' loader read the same names (boot-guard.test.mjs).
-const KREPLING_ARIA_V2_PARTS = ['core', 'panel', 'chat', 'products', 'checkout', 'cart', 'navigate', 'audio', 'session'];
+// Its own list (KreplingKora.PARTS), the widget tests' loader and the portal's preview (aria-preview.php) read the same
+// names (boot-guard.test.mjs).
+const KREPLING_ARIA_V2_PARTS = ['core', 'panel', 'chat', 'products', 'checkout', 'withdraw', 'verify', 'cart', 'navigate', 'audio', 'session'];
 // The v2 widget's styles (assets/css/), by handle, in order; the first keeps the 'krepling-aria-style' handle.
 const KREPLING_ARIA_V2_STYLES = [
     'krepling-aria-style'  => 'kora-panel.css',
@@ -32,8 +36,7 @@ function krepling_enqueue_aria_widget() {
     $settings = get_option('woocommerce_krepling_settings', []);
     if (($settings['aria_enabled'] ?? 'no') !== 'yes') return;
 
-    $scope_setting = $settings['aria_scope'] ?? 'checkout';
-    if (!krepling_aria_scope_includes_page($scope_setting)) return;
+    if (!krepling_aria_scope_includes_page(krepling_aria_scope_setting($settings))) return;
     $token = $settings['aria_token'] ?? '';
     if (!$token) return;
 
@@ -58,27 +61,6 @@ function krepling_enqueue_aria_widget() {
     wp_localize_script('krepling-aria', 'kreplingAria', krepling_aria_enqueue_config($settings, $token, $relay_url));
 }
 add_action('wp_enqueue_scripts', 'krepling_enqueue_aria_widget', 20);
-
-/**
- * Is this page one the merchant put Kora on? The portal's Kora screen saves 'store' (Every page),
- * 'shopping' (Cart & checkout) or 'checkout' (Checkout only). 'cart' is the older name for 'shopping'.
- */
-function krepling_aria_scope_includes_page($scope_setting) {
-    return match ($scope_setting) {
-        'store'              => true,
-        'shopping', 'cart'   => (function_exists('is_cart') && is_cart()) || (function_exists('is_checkout') && is_checkout()),
-        default              => function_exists('is_checkout') && is_checkout(),
-    };
-}
-
-/** The scope setting as the relay knows it (kreplingAria.scope). */
-function krepling_aria_scope($scope_setting) {
-    return match ($scope_setting) {
-        'store'            => 'store',
-        'shopping', 'cart' => 'shopping',
-        default            => 'checkout',
-    };
-}
 
 /**
  * The widget's styles. The v2 widget has the December 2026 design in its own files (KREPLING_ARIA_V2_STYLES), each
@@ -132,15 +114,15 @@ function krepling_aria_enqueue_config($settings, $token, $relay_url) {
         'accentColor'     => sanitize_hex_color($settings['plugin-btn-color'] ?? '') ?: '',
         'greeting'        => sanitize_text_field((string) ($settings['aria_greeting'] ?? '')),
         'disableAutoOpen' => function_exists('is_checkout') && is_checkout(),
-    ] + krepling_aria_store_config($settings);
+    ] + krepling_aria_store_config($settings) + krepling_aria_page_context();
 }
 
-/** The store's part of the widget's config, the same on every page. */
+/** The store's part of the widget's config, the same on every page (the preview gets it too: aria-preview.php). */
 function krepling_aria_store_config($settings) {
     return [
         'storeUrl'   => home_url(),
         // Which pages Kora is on: the relay stops her sending the shopper to a page without her.
-        'scope'      => krepling_aria_scope($settings['aria_scope'] ?? 'checkout'),
+        'scope'      => krepling_aria_scope(krepling_aria_scope_setting($settings)),
         // Where "take me to my account" goes (navigate_to_page 'account', aria-v2/navigate.js).
         'accountUrl' => krepling_aria_account_url(),
     ];

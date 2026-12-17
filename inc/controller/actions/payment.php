@@ -955,6 +955,9 @@ function krepling_dispatch_payment_action($requestAction)
 
         $chargeOrder = wc_get_order(isset($orderData['orderId']) ? absint($orderData['orderId']) : 0);
         krepling_store_gift_choice_from_request($chargeOrder);
+        if ($chargeOrder instanceof WC_Order) {
+            do_action('krepling_checkout_order_prepared', $chargeOrder);
+        }
 
         // Call Payment API
         $cartTotals = function_exists('krepling_current_charge_amounts')
@@ -1460,6 +1463,9 @@ function krepling_dispatch_payment_action($requestAction)
             krepling_store_subscription_selection_on_order($order, $kreplingSubscriptionSelection);
         }
         krepling_store_gift_choice_from_request($order);
+        // The order is ready for the charge: other parts of the checkout keep what the shopper entered (Checkout
+        // Studio saves its delivery instructions as the customer note).
+        do_action('krepling_checkout_order_prepared', $order);
 
         $cardSnapshot = function_exists('krepling_subscriptions_card_snapshot_from_validated_card')
             ? krepling_subscriptions_card_snapshot_from_validated_card($validatedPaymentCard)
@@ -1747,6 +1753,9 @@ function krepling_dispatch_payment_action($requestAction)
             krepling_store_subscription_selection_on_order($order, $kreplingSubscriptionSelection);
         }
         krepling_store_gift_choice_from_request($order);
+        // The order is ready for the charge: other parts of the checkout keep what the shopper entered (Checkout
+        // Studio saves its delivery instructions as the customer note).
+        do_action('krepling_checkout_order_prepared', $order);
 
         $isKreplingSubscription = is_array($kreplingSubscriptionSelection)
             && (($kreplingSubscriptionSelection['mode'] ?? 'one_time') === 'subscribe')

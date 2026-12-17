@@ -3,63 +3,14 @@
  *
  * The checkout form is server-rendered inside `.kp-drawer.kp-fullpage` and
  * self-boots via the legacy-checkout observer. This controller only adapts it to
- * the two-column page: it relocates the amount hero + order summary into the
- * left column once booted, reveals the Apple Pay express block, and wires the
+ * the two-column page: it reveals the Apple Pay express block and wires the
  * Sign in / Guest tab toggle — the SAME small behaviours the drawer uses (no
  * open/close/scrim, since the form is already on the page).
  */
 (function () {
   'use strict';
 
-  var SUMMARY_COL = '[data-kp-fullpage-summary]';
   var MOUNT = '[data-kp-fullpage-mount]';
-
-  // Move the amount hero + order summary out of the form into the left column
-  // AS SOON AS the markup exists (it is server-rendered, so on the first tick) —
-  // not after boot. Combined with the CSS that hides them inside the form mount,
-  // they never paint on the right, so there is no boot-time right->left jump. The
-  // move is display-only (no controller needed: the drawer hides the currency
-  // control and the summary is shown expanded here, so it is a static display).
-  function relocateSummary() {
-    var mount = document.querySelector(MOUNT);
-    var col = document.querySelector(SUMMARY_COL);
-    if (!mount || !col) {
-      return;
-    }
-
-    // Append into the slot (between the "Order summary" heading and the trust
-    // line), falling back to the column itself.
-    var slot = col.querySelector('[data-kp-fullpage-summary-slot]') || col;
-
-    var tries = 0;
-    (function attempt() {
-      var root = mount.querySelector('.kp-legacy-checkout');
-      var summary = root ? root.querySelector('.kp-legacy-checkout__section--summary') : null;
-
-      if (summary) {
-        var hero = root.querySelector('[data-kp-amount-hero]');
-        if (hero) {
-          slot.appendChild(hero);
-        }
-        slot.appendChild(summary);
-
-        // The left column shows the summary expanded (not the drawer's collapsed
-        // toggle); reflect that on the section + its toggle.
-        summary.setAttribute('data-kp-summary-expanded', 'true');
-        var toggle = summary.querySelector('[data-kp-summary-toggle]');
-        if (toggle) {
-          toggle.setAttribute('aria-expanded', 'true');
-        }
-        return;
-      }
-
-      tries += 1;
-      if (tries > 80) {
-        return;
-      }
-      window.setTimeout(attempt, 25);
-    })();
-  }
 
   // Reveal + bind the Apple Pay express block once the engine is loaded and the
   // device can use it (mirrors the drawer's initExpress). The engine loads async,
@@ -108,6 +59,14 @@
 
     var tab = btn.getAttribute('data-kp-checkout-tab-btn');
     root.setAttribute('data-kp-checkout-tab', tab);
+    const email = root.querySelector('[data-guest-email]');
+    if (email) {
+      email.type = tab === 'guest' ? 'email' : 'text';
+      if (tab === 'guest') {
+        root.querySelector('[data-kp-identifier-mode-toggle][data-mode-target="email"]')?.click();
+      }
+      email.inputMode = tab === 'guest' ? 'email' : 'text';
+    }
 
     var tabs = root.querySelectorAll('[data-kp-checkout-tab-btn]');
     Array.prototype.forEach.call(tabs, function (node) {
@@ -518,7 +477,6 @@
 
   function init() {
     document.addEventListener('click', onTabClick);
-    relocateSummary();
     relocatePayButton();
     injectSectionSub();
     setupContactFlip();

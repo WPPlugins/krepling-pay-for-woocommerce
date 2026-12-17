@@ -677,11 +677,9 @@
         return;
       }
 
-      setDisplay(elements.guestSearchForm, 'none');
       setDisplay(elements.guestManualForm, 'block');
       elements.guestManualForm.style.marginBottom = '21px';
-      setDisplay(elements.guestManualModeEnter, 'none');
-      setDisplay(elements.guestManualModeSearch, 'block');
+      syncGuestAddressVisibility();
 
       setValue(elements.shippingLine1, valueOf(elements.guestSearchInput));
       setValue(elements.shippingLine2, valueOf(elements.guestSearchLine2));
@@ -708,9 +706,7 @@
       setValue(elements.guestSearchInput, valueOf(elements.shippingLine1));
       setValue(elements.guestSearchLine2, valueOf(elements.shippingLine2));
       setDisplay(elements.guestManualForm, 'none');
-      setDisplay(elements.guestSearchForm, 'block');
-      setDisplay(elements.guestManualModeEnter, 'block');
-      setDisplay(elements.guestManualModeSearch, 'none');
+      syncGuestAddressVisibility();
       updateManualState(null, {
         deferWooRefresh: true
       });
@@ -726,7 +722,11 @@
         setDisplay(elements.guestSearchLine2ToggleRow, 'none');
       }
 
-      if (isVisible(elements.guestManualForm)) {
+      var manual = isVisible(elements.guestManualForm);
+      var country = addressRoot.querySelector('[data-kp-manual-country]');
+      if (country) country.hidden = !manual;
+
+      if (manual) {
         setDisplay(elements.guestSearchForm, 'none');
         setDisplay(elements.guestManualModeEnter, 'none');
         setDisplay(elements.guestManualModeSearch, 'block');

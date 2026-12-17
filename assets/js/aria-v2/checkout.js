@@ -1,5 +1,5 @@
 /**
- * Kora Voice Widget v2 — part 5 of 10: checking out in the chat (Step 2 of the December 2026 design, frames
+ * Kora Voice Widget v2 — part 5 of 12: checking out in the chat (Step 2 of the December 2026 design, frames
  * 12–14). Kora's show_checkout puts the order under her reply, read from the store's cart, with "Pay $5.00"
  * (the store's checkout page) and, when the relay offers it, "Pay on my phone"; initiate_payment puts the QR code there, counting down
  * to its expiry, with the cart read again (what the phone pays for); payment_confirmed brings the Paid card,
@@ -16,6 +16,7 @@
     KreplingKora.CHECKOUT_PATH  = '/checkout/';
     KreplingKora.PAY_PHONE_LINE = 'Pay on my phone.';                    // the shopper's line (the design)
     KreplingKora.PAID_FOLLOW_UP = 'Anything else? I’ll be right here.';
+    KreplingKora.QR_SHIPPING_ON_PHONE = 'shipping added on your phone';
     KreplingKora.CARD_WAIT_MS   = 4000;    // a card waits this long for Kora's words before it stands on its own
     KreplingKora.QR_TICK_MS     = 1000;    // the countdown's step
     KreplingKora.CONFETTI_PIECES = 20;
@@ -44,15 +45,19 @@
             S.turnAria = { role: 'aria', text: '' };
             S.transcripts.push(S.turnAria);
         }
-        S.pendingCards.splice(0).forEach(function (c) { S.turnAria[c.key] = c.value; });
+        var placed = S.pendingCards.splice(0);
+        placed.forEach(function (c) { S.turnAria[c.key] = c.value; });
         K.renderTranscripts();
         K.saveTranscript();
+        // A code waits to be paid once it is on her reply: only now can the header say "Waiting for payment".
+        if (placed.some(function (c) { return c.key === 'qr'; })) K.setVoiceState(S.voiceState);
     };
 
     // ── The order (show_checkout) ───────────────────────────────────────────────
     /** Reads the store's cart, shows the order under Kora's reply, and tells her what was shown. */
     KreplingKora.handleShowCheckout = function (msg) {
         var K = KreplingKora, payOnPhone = !!(msg.args && msg.args.pay_on_phone === true);
+        K.closeOtp();   // the order again, as after a verified code for a cart that changed (relay's VERIFIED_SHOW_ORDER_AGAIN)
         K.readCart().then(function (cart) {
             var order = K.orderFrom(cart);
             if (!order) return { success: false, message: 'The cart is empty: there is nothing to check out, and nothing was shown.' };
@@ -96,13 +101,18 @@
 
     // ── The QR code (initiate_payment) ──────────────────────────────────────────
     /**
-     * The QR code goes under Kora's reply with the total and a countdown, and the relay gets the cart the phone pays
-     * for. Both come from one read of the store's cart, made now: the cart may have changed since the order was shown
-     * (Kora added something, or the shopper used the store's own button). The code keeps that order (it is saved with
-     * the chat, so it is there after a page move) for Paid and for taking the paid lines out of this cart.
+     * The QR code goes under Kora's reply with the amount and a countdown, and the relay gets the cart the phone pays
+     * for. The amount is the relay's (args.amount), the same figure its $300 verification check uses: the goods at
+     * catalogue prices, with no shipping. The store's checkout on the phone adds shipping once the shopper enters the
+     * address, so when the cart's total is higher the card says so rather than contradict the order card above it.
+     * The cart is read now, as it may have changed since the order was shown (Kora added something, or the shopper
+     * used the store's own button); its total stands in only when the relay sends no amount. The code keeps that
+     * order (it is saved with the chat, so it is there after a page move) for Paid and for taking the paid lines out
+     * of this cart.
      */
     KreplingKora.handleInitiatePayment = function (args) {
         var K = KreplingKora, S = K.state;
+        K.closeOtp();   // verified: the code takes the verification card's place
         if (!args.paymentUrl) return;
         if (!S.panelOpen) K.openPanel();
         K.readCart().catch(function (err) {
@@ -112,12 +122,17 @@
             var order = K.orderFrom(cart);
             var qr = {
                 url: String(args.paymentUrl), uuid: String(args.uuid || ''), expiresAt: Number(args.expiresAt) || 0,
-                total: order ? order.total : String(args.amount || ''), currency: order ? order.currency : String(args.currency || ''),
+                sessionId: K.getSessionCookie(),   // the relay session that made it (withdrawEarlierQr)
+                total: String(args.amount || (order ? order.total : '')),
+                currency: String(args.currency || (order ? order.currency : '')),
+                shippingOnPhone: !!(order && args.amount && parseFloat(order.total) > parseFloat(args.amount)),
                 order: order,
             };
-            K.attachToReply('qr', qr);
+            // A code the relay shows again (asked for after it was withdrawn here) is valid there: a cancel kept for it
+            // (withdraw.js) must not take it away on the next page.
+            K.forgetCancel(qr.uuid);
+            K.attachToReply('qr', qr);   // with her words, the header says "Waiting for payment" (placePendingCards)
             K.watchQr();
-            K.setVoiceState(S.voiceState);   // "Waiting for payment"
             K.sendCartSnapshot(qr.uuid, cart);
         });
     };
@@ -147,12 +162,16 @@
     /** A code waiting to be paid: the header says "Waiting for payment". */
     KreplingKora.paymentWaiting = function () {
         var qr = KreplingKora.latestQr();
-        return !!qr && !qr.paid && !KreplingKora.qrExpired(qr);
+        return !!qr && !qr.paid && !qr.withdrawn && !KreplingKora.qrExpired(qr);
     };
 
-    /** "Total $5.00 · Code expires in 9:41", or the total alone once it has expired (or with no expiry). */
+    /**
+     * "Total $5.00 · Code expires in 9:41", or the total alone once it has expired (or with no expiry). When the
+     * phone's checkout adds shipping, the figure is the items': "Items $18.00 · shipping added on your phone · …".
+     */
     KreplingKora.qrMeta = function (qr) {
-        var K = KreplingKora, total = 'Total ' + K.formatPrice(qr.total, qr.currency);
+        var K = KreplingKora, price = K.formatPrice(qr.total, qr.currency);
+        var total = qr.shippingOnPhone ? 'Items ' + price + ' · ' + K.QR_SHIPPING_ON_PHONE : 'Total ' + price;
         if (!qr.expiresAt || K.qrExpired(qr)) return total;
         var left = Math.ceil((qr.expiresAt - Date.now()) / 1000);
         var seconds = left % 60;
@@ -167,7 +186,7 @@
 
     KreplingKora.tickQr = function () {
         var K = KreplingKora, S = K.state, qr = K.latestQr();
-        if (qr && !qr.paid && !K.qrExpired(qr)) {
+        if (K.paymentWaiting()) {
             var meta = K.el.chatEl.querySelector('.kora-qr__meta');
             if (meta) meta.textContent = K.qrMeta(qr);
             return;
@@ -192,6 +211,7 @@
     KreplingKora.handlePaymentConfirmed = function (args) {
         var K = KreplingKora, S = K.state, qr = K.latestQr();
         if (qr) qr.paid = true;
+        if (qr && qr.uuid) K.forgetCancel(qr.uuid);   // paid: nothing left to cancel
         var paid = K.paidOrder(args, qr);
         K.startNewTurn();
         S.transcripts.push({ role: 'aria', text: K.paidLine(paid.orderId), paid: paid });
@@ -205,16 +225,17 @@
 
     /**
      * What Paid shows: what the relay says it charged, when it says (lines and total); else the cart the code sent
-     * the relay (handleInitiatePayment). Never the order shown before the code: the cart may have changed since.
+     * the relay (handleInitiatePayment), with its total, since the phone's checkout added any shipping; else the
+     * code's amount. Never the order shown before the code: the cart may have changed since.
      */
     KreplingKora.paidOrder = function (args, qr) {
-        var K = KreplingKora, sent = (qr && qr.order) || null;
+        var K = KreplingKora, sent = (qr && qr.order) || null, fallback = sent || qr || { total: '', currency: '' };
         var charged = Array.isArray(args.lines) && args.total !== undefined && args.total !== null;
         return {
             orderId: String(args.orderId || ''),
             lines: charged ? args.lines.map(K.chargedLine) : (sent ? sent.lines : []),
-            total: charged ? String(args.total) : (qr ? qr.total : ''),
-            currency: charged ? String(args.currency || '') : (qr ? qr.currency : ''),
+            total: charged ? String(args.total) : fallback.total,
+            currency: charged ? String(args.currency || '') : fallback.currency,
             viewUrl: K.webUrl(args.redirectUrl),
         };
     };
@@ -277,18 +298,34 @@
     };
 
     // ── Drawing ────────────────────────────────────────────────────────────────
-    /** Kora's reply `t`: its order, its QR code (the latest only, until paid) and its Paid card, in her text column. */
+    /** Kora's reply `t`: its order, its QR code (the latest only, until paid or withdrawn) and its Paid card, in her text column. */
     KreplingKora.appendCheckout = function (d, t) {
-        var K = KreplingKora, latest = t === K.latestReply();
+        var K = KreplingKora;
         if (t.order) {
             d.appendChild(K.rowsEl(K.orderRows(t.order)));
-            if (latest) d.appendChild(K.buttonsEl(K.orderButtons(t.order)));
+            // Not while the verification card is open: Benny's "close any order or QR card that's in the way".
+            if (t === K.latestOrderReply() && !K.state.otp) d.appendChild(K.buttonsEl(K.orderButtons(t.order)));
         }
-        if (t.qr && t.qr === K.latestQr() && !t.qr.paid) d.appendChild(K.qrEl(t.qr));
+        // An earlier code (expired, as only an expired one leads to a new payment) is out of the verification card's way.
+        if (t.qr && t.qr === K.latestQr() && !t.qr.paid && !t.qr.withdrawn && !K.state.otp) d.appendChild(K.qrEl(t.qr));
         if (t.paid) {
             d.appendChild(K.rowsEl(K.paidRows(t.paid)));
             if (t.paid.viewUrl) d.appendChild(K.buttonsEl([['primary', 'View order', 'view-order']]));
         }
+    };
+
+    /**
+     * The reply whose order has the pay buttons: the newest order, unless a QR code or Paid came after it. A later
+     * reply with neither leaves them there (QA, 10 Dec: Kora's reply to the checkout cue, after the order, took them),
+     * except while the verification card is open (appendCheckout).
+     */
+    KreplingKora.latestOrderReply = function () {
+        var transcripts = KreplingKora.state.transcripts;
+        for (var i = transcripts.length - 1; i >= 0; i--) {
+            if (transcripts[i].order) return transcripts[i];
+            if (transcripts[i].qr || transcripts[i].paid) return null;
+        }
+        return null;
     };
 
     /**
@@ -377,10 +414,12 @@
     /**
      * "Pay $5.00" / "Pay here instead": the shopper's line in the chat, then the store's checkout page, the chat with
      * them. Already on it (where the code shows on staging's relay), the panel closes instead: a move would reload the
-     * page and draw the same code again from the saved chat (Benny's review, 8 Dec).
+     * page and draw the same code again from the saved chat (Benny's review, 8 Dec). A code still waiting is cancelled
+     * first: paying here, the shopper mustn't be able to pay it on the phone too (KAI-177).
      */
     KreplingKora.payHere = function (label) {
         var K = KreplingKora, S = K.state, checkout = S.storeBase + K.CHECKOUT_PATH;
+        K.withdrawQr();
         K.startNewTurn();
         S.prevHadUser = true;
         S.turnUser = null;

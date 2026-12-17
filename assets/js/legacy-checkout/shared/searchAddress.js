@@ -44,18 +44,6 @@
         return token;
     }
 
-    function debounce(fn, delay) {
-        var timer = null;
-        return function () {
-            var context = this;
-            var args = arguments;
-            clearTimeout(timer);
-            timer = setTimeout(function () {
-                fn.apply(context, args);
-            }, delay);
-        };
-    }
-
     function ensureStyle() {
         if (document.getElementById("kp-address-autocomplete-style")) {
             debug("style already present");
@@ -270,23 +258,32 @@
     }
 
     function applyDeliveryPlace(place) {
-        debug("applyDeliveryPlace", place);
-
+        var country = document.querySelector("[data-kp-manual-country] select");
+        var code = place.country_code || "";
+        if (country) {
+            // Reject missing or unsupported countries before scheduling a quote.
+            country.value = code;
+            if (!country.value) {
+                document.getElementById("cantFind-button").click();
+                return;
+            }
+        }
+        var street = place.line1 || place.formatted_address;
         var selectedState = place.state || "";
 
-        if (typeof getDeliveryStates === "function" && place.country_code) {
-            getDeliveryStates(place.country_code, selectedState);
+        if (code && typeof getDeliveryStates === "function") {
+            getDeliveryStates(code, selectedState);
         }
 
         setInputValue("#registerCity", place.city || "");
-        setInputValue("#registerSearchAddress", place.line1 || place.formatted_address || "");
-        setInputValue("#address1", place.line1 || place.formatted_address || "");
-        setInputValue("#registerState", place.state || "");
+        setInputValue("#registerSearchAddress", street);
+        setInputValue("#address1", street);
+        setInputValue("#registerState", selectedState);
         setInputValue("#registerZip", place.postal_code || "");
 
         setTimeout(function () {
-            setSelectValue("#registerStateDropdown", place.state || "");
-            setSelectValue("#registerCountry #countryManually", place.country_code || "");
+            setSelectValue("#registerStateDropdown", selectedState);
+            if (!country) setSelectValue("#registerCountry #countryManually", code);
         }, 250);
     }
 
@@ -377,161 +374,44 @@
     }
 
     function hideMenu(menu) {
-        if (!menu) {
-            debug("hideMenu skipped: no menu");
+        if (!menu) return;
+        if (menu.dismiss) {
+            menu.dismiss();
             return;
         }
         menu.classList.add("kp-autocomplete-hidden");
-        menu.innerHTML = "";
+        menu.replaceChildren();
     }
 
-    function renderMenu(input, suggestions, onSelect, sessionToken) {
-        var menu = input._kpMenu;
-        debug("renderMenu", {
-            inputId: input && input.id,
-            suggestionsCount: suggestions ? suggestions.length : 0
-        });
-
-        if (!menu) {
-            debug("renderMenu skipped: no menu on input", input);
-            return;
-        }
-
-        if (!suggestions || !suggestions.length) {
-            hideMenu(menu);
-            return;
-        }
-
-        menu.innerHTML = "";
-
-        suggestions.forEach(function (item) {
-            var row = document.createElement("div");
-            row.className = "kp-autocomplete-item";
-            row.textContent = item.text || "";
-
-            row.addEventListener("mousedown", async function (e) {
-                e.preventDefault();
-                debug("clicked suggestion", item);
-
-                try {
-                    var detailResp = await fetchPlaceDetails(item.place_id, sessionToken);
-                    if (detailResp && detailResp.place) {
-                        onSelect(detailResp.place);
-                        input.value = detailResp.place.line1 || detailResp.place.formatted_address || item.text || "";
-                    }
-                } catch (err) {
-                } finally {
-                    hideMenu(menu);
-                }
-            });
-
-            menu.appendChild(row);
-        });
-
-        menu.classList.remove("kp-autocomplete-hidden");
-        debug("menu shown");
-    }
-
+    /**
+     * @param {HTMLInputElement} input
+     * @param {(place: object) => void} onSelect
+     * @param {() => string | null} getCountryCode
+     * @returns {void}
+     */
     function attachAutocomplete(input, onSelect, getCountryCode) {
-        if (!input) {
-            debug("attachAutocomplete skipped: input missing");
-            return;
-        }
-
-        if (input.dataset.kpAutocompleteAttached === "1") {
-            debug("attachAutocomplete skipped: already attached", input.id, input.name);
-            return;
-        }
-        
-        if (!mapsServiceBase || !publicServiceTokenEndpoint) {
-            debug("attachAutocomplete skipped: maps service configuration missing");
-            return;
-        }
-
-        debug("attachAutocomplete binding", {
-            id: input.id,
-            name: input.name,
-            type: input.type,
-            placeholder: input.placeholder,
-            visible: !!(input.offsetWidth || input.offsetHeight || input.getClientRects().length)
-        });
+        if (!input || input.dataset.kpAutocompleteAttached === "1") return;
+        if (!mapsServiceBase || !publicServiceTokenEndpoint) return;
 
         wrapInput(input);
         input.dataset.kpAutocompleteAttached = "1";
-
         var sessionToken = generateSessionToken();
 
-        var runLookup = debounce(async function () {
-            var query = (input.value || "").trim();
-            debug("runLookup fired", {
-                id: input.id,
-                name: input.name,
-                query: query,
-                length: query.length
-            });
-
-            if (query.length < 3) {
-                debug("query too short, hiding menu");
-                hideMenu(input._kpMenu);
-                return;
+        window.KreplingLegacyCheckout.bindAddressMenu(
+            input,
+            async function (query) {
+                var result = await fetchSuggestions(query, sessionToken, getCountryCode());
+                return result.suggestions || [];
+            },
+            async function (placeId) {
+                var result = await fetchPlaceDetails(placeId, sessionToken);
+                return result.place;
+            },
+            function (place) {
+                onSelect(place);
+                sessionToken = generateSessionToken();
             }
-
-            try {
-                var countryCode = typeof getCountryCode === "function" ? getCountryCode() : null;
-                debug("countryCode =", countryCode);
-
-                var resp = await fetchSuggestions(query, sessionToken, countryCode);
-
-                renderMenu(
-                    input,
-                    (resp && resp.suggestions) ? resp.suggestions : [],
-                    function (place) {
-                        onSelect(place);
-                        sessionToken = generateSessionToken();
-                    },
-                    sessionToken
-                );
-            } catch (err) {
-                hideMenu(input._kpMenu);
-            }
-        }, 250);
-
-        input.addEventListener("input", function (e) {
-            debug("input event", {
-                id: input.id,
-                name: input.name,
-                value: input.value
-            });
-            runLookup(e);
-        });
-
-        input.addEventListener("blur", function () {
-            debug("blur event", input.id, input.name);
-            setTimeout(function () {
-                hideMenu(input._kpMenu);
-            }, 200);
-        });
-
-        input.addEventListener("focus", function () {
-            debug("focus event", {
-                id: input.id,
-                name: input.name,
-                value: input.value
-            });
-
-            // One-shot suppression: when focus is moved programmatically (e.g. the
-            // guest "Change" action re-focuses a pre-filled address), don't pop the
-            // suggestion menu — it would cover the Apt/Unit control. Suggestions
-            // still appear as soon as the shopper types again.
-            if (input.dataset.kpSuppressFocusLookup === "1") {
-                input.dataset.kpSuppressFocusLookup = "";
-                return;
-            }
-
-            if ((input.value || "").trim().length >= 3) {
-                runLookup();
-            }
-        });
+        );
     }
 
     function attachAutocompleteToAll(selector, onSelect, getCountryCode) {
@@ -554,31 +434,13 @@
         debug("initStaticAutocomplete start");
         ensureStyle();
 
-        var deliveryCountryGetter = function () {
-            var el = document.querySelector("#registerCountry #countryManually");
-            return el ? el.value : null;
-        };
-
-        var billingCountryGetter = function () {
-            var el = document.querySelector("#billingCountry #countryManually");
-            return el ? el.value : null;
-        };
-
-        var legacyCheckoutDeliveryCountryGetter = function () {
-            var el = document.querySelector("#kp-shipping-country");
-            return el ? el.value : null;
-        };
-
-        var legacyCheckoutBillingCountryGetter = function () {
-            var el = document.querySelector("#kp-billing-country");
-            return el ? el.value : null;
-        };
+        var deliveryCountryGetter = getDeliveryCountryGetter();
 
         attachAutocompleteToAll("input#registerSearchAddress", applyDeliveryPlace, deliveryCountryGetter);
         attachAutocompleteToAll("input#address1", applyDeliveryPlace, deliveryCountryGetter);
-        attachAutocompleteToAll("input#billingAddress", applyBillingPlace, billingCountryGetter);
-        attachAutocompleteToAll("input#kp-shipping-address-1", applyLegacyCheckoutDeliveryPlace, legacyCheckoutDeliveryCountryGetter);
-        attachAutocompleteToAll("input#kp-billing-address-1", applyLegacyCheckoutBillingPlace, legacyCheckoutBillingCountryGetter);
+        attachAutocompleteToAll("input#billingAddress", applyBillingPlace, getBillingCountryGetter());
+        attachAutocompleteToAll("input#kp-shipping-address-1", applyLegacyCheckoutDeliveryPlace, getLegacyCheckoutDeliveryCountryGetter());
+        attachAutocompleteToAll("input#kp-billing-address-1", applyLegacyCheckoutBillingPlace, getLegacyCheckoutBillingCountryGetter());
         debug("initStaticAutocomplete done");
     }
 
@@ -647,7 +509,7 @@
     function getDeliveryCountryGetter() {
         return function () {
             var el = document.querySelector("#registerCountry #countryManually");
-            return el ? el.value : null;
+            return el && !el.closest("[data-kp-manual-country][hidden]") ? el.value : null;
         };
     }
 
@@ -839,7 +701,7 @@
         });
 
         document.addEventListener("click", function (e) {
-            var menus = document.querySelectorAll(".kp-autocomplete-menu");
+            var menus = document.querySelectorAll(".kp-autocomplete-menu:not(.kp-autocomplete-hidden)");
             menus.forEach(function (menu) {
                 if (menu.parentNode && !menu.parentNode.contains(e.target)) {
                     hideMenu(menu);

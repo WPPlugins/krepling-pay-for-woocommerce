@@ -263,7 +263,6 @@
       : null;
     var paymentBox = rootElement.closest('.payment_box');
     var paymentMethodItem = rootElement.closest('.wc_payment_method');
-    var summaryRoot = rootElement.querySelector('.kp-legacy-checkout__section--summary');
     var contactRoot = rootElement.querySelector('[data-kp-contact-root]');
     var addressRoot = rootElement.querySelector('[data-kp-address-root]');
     var walletRoot = rootElement.querySelector('[data-kp-wallet-root]');
@@ -290,7 +289,7 @@
     });
     var ui = namespace.createUi(rootElement);
     var summary = safeCreate('summary controller', namespace.createSummaryController, {
-      summaryRoot: summaryRoot,
+      rootElement: rootElement,
       store: store,
       api: namespace.api
     });
@@ -314,6 +313,7 @@
       ui: ui
     });
     var contact = safeCreate('contact controller', namespace.createContactController, {
+      checkoutRoot: rootElement,
       contactRoot: contactRoot,
       store: store
     });
@@ -352,6 +352,7 @@
     });
     var checkoutBridge = safeCreate('checkout bridge controller', namespace.createCheckoutBridgeController, {
       store: store,
+      summary: summary,
       paymentRoot: paymentRoot,
       hostedFields: hostedFields,
       addresses: addresses,

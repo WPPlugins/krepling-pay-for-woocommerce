@@ -1,5 +1,5 @@
 /**
- * Kora Voice Widget v2 — part 8 of 10: microphone capture (16 kHz PCM frames to the relay),
+ * Kora Voice Widget v2 — part 10 of 12: microphone capture (16 kHz PCM frames to the relay),
  * playback of Kora's audio, whether she answers aloud, and the greeting recording. See
  * aria-v2/core.js for the layout.
  */

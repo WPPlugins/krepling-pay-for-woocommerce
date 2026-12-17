@@ -1,0 +1,154 @@
+/* Guest sections use the native 10px gap plus 16px of space in either document order.
+ * Contact and its identifier stay together. Leave saved-address and sign-in layouts alone. */
+.kp-studio [data-kp-checkout-tab="guest"] .kp-legacy-checkout__main > :is(
+  .kp-legacy-checkout__section--contact,
+  .kp-legacy-checkout__section--address,
+  .kp-legacy-checkout__section--payment
+) {
+  margin-top: 0;
+  padding-top: 16px;
+  background-image: none !important; /* drawer.css draws its dotted divider as a gradient. */
+}
+
+.kp-studio .kp-studio-delivery label,
+.kp-studio [data-kp-express] h3,
+.kp-studio .kp-fullpage .kp-legacy-checkout__main .kp-legacy-checkout__section-head:not([data-kp-address-toggle]) h3 {
+  margin: 0 0 12px;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--kp-d-ink);
+}
+
+.kp-studio .kp-legacy-checkout :is(label, .kp-legacy-checkout__error) {
+  overflow-wrap: anywhere;
+}
+
+/* ---- Inputs (text, select, textarea, phone, hosted card-field mounts) ----
+ * Error and focus states keep their own border colours. */
+.kp-studio .kp-drawer .kp-legacy-checkout__input,
+.kp-studio .kp-drawer select.kp-legacy-checkout__input,
+.kp-studio .kp-drawer .kp-legacy-checkout__smart-group.is-phone .iti,
+.kp-studio .kp-drawer .kp-legacy-checkout__smart-group .iti.krepling-smart-phone-active,
+.kp-studio .kp-drawer .kp-legacy-checkout .krepling-hosted-field__mount,
+.kp-studio .kp-drawer .kp-legacy-checkout #card_holder_name {
+  background-color: var(--kps-input-bg) !important;
+  border-radius: var(--kps-input-radius) !important;
+}
+
+.kp-studio .kp-drawer .kp-legacy-checkout__input:not(.is-error):not(:focus),
+.kp-studio .kp-drawer .kp-legacy-checkout__smart-group.is-phone .iti:not(:focus-within),
+.kp-studio .kp-drawer .kp-legacy-checkout__smart-group .iti.krepling-smart-phone-active:not(:focus-within),
+.kp-studio .kp-drawer .kp-legacy-checkout .krepling-hosted-field__mount:not(.is-error),
+.kp-studio .kp-drawer .kp-legacy-checkout #card_holder_name:not(.is-error):not(:focus) {
+  border-color: var(--kps-input-border) !important;
+}
+
+/* Keep the native inline padding for select arrows and identifier controls.
+ * The phone wrapper and hosted fields own their sizing. */
+.kp-studio .kp-fullpage .kp-legacy-checkout__main .kp-legacy-checkout__input {
+  height: auto;
+  min-height: 48px;
+  padding-block: 10px;
+  line-height: 1.5;
+}
+
+.kp-studio .kp-fullpage .kp-legacy-checkout__main textarea.kp-legacy-checkout__input {
+  min-height: 68px;
+}
+
+/* ---- Delivery instructions ---- */
+.kp-studio .kp-studio-delivery label {
+  display: block;
+}
+
+.kp-studio .kp-studio-delivery textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+}
+
+.kp-studio [data-kp-checkout-tab="guest"] .kp-legacy-checkout__section--auth {
+  background-image: none !important;
+}
+
+.kp-studio [data-kp-checkout-tab="guest"] .kp-legacy-checkout__section--contact .kp-legacy-checkout__section-head h3 {
+  margin-bottom: 0;
+}
+
+/* Keep the guest prompts as accessible names, without repeating the placeholders. */
+.kp-studio [data-kp-checkout-tab="guest"] :is(
+  .kp-legacy-checkout__field-head:has(#smartIdentifierLabel),
+  .kp-legacy-checkout__section--address label[for="first_last"],
+  label[for="registerSearchAddress"]
+) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.kp-studio [data-kp-checkout-tab="guest"] [data-kp-identifier-mode-toggle],
+.kp-studio [data-kp-guest-contact-collapsed="true"] .kp-legacy-checkout__guest-full-name-field,
+.kp-studio [data-kp-manual-country][hidden] {
+  display: none;
+}
+
+.kp-studio .kp-legacy-checkout__section--address .kp-legacy-checkout__guest-full-name-field {
+  padding-bottom: 10px;
+}
+
+.kp-studio [data-kp-rates] fieldset {
+  border: 0;
+}
+
+.kp-studio [data-kp-rates] fieldset label {
+  min-height: 48px;
+  padding: 10px min(14px, 5%);
+  gap: 8px;
+  font-size: 13.5px;
+  box-sizing: border-box;
+  border: 1px solid var(--kps-input-border);
+  border-radius: var(--kps-input-radius);
+  background: var(--kps-input-bg);
+}
+
+.kp-studio [data-kp-rates] label + label {
+  margin-top: 8px;
+}
+
+.kp-studio [data-kp-rates] label:has(:checked) {
+  border-color: var(--kps-accent);
+  box-shadow: inset 0 0 0 1px var(--kps-accent);
+}
+
+.kp-studio [data-kp-rates] label:has(input:focus:not(:focus-visible)) {
+  outline-color: transparent;
+}
+
+.kp-studio [data-kp-rates] label:has(:focus-visible) {
+  outline: 2px solid var(--kp-d-ink);
+  outline-offset: 2px;
+}
+
+.kp-studio [data-kp-rates] input[type="radio"] {
+  width: 14px;
+  height: 14px;
+  box-sizing: border-box;
+  margin: 0;
+}
+
+@media (forced-colors: none) {
+  .kp-studio [data-kp-rates] input[type="radio"] {
+    appearance: none;
+    border: 1.5px solid var(--kps-input-border);
+    border-radius: 50%;
+  }
+
+  .kp-studio [data-kp-rates] input[type="radio"]:checked {
+    border: 4px solid var(--kps-accent);
+  }
+}

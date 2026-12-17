@@ -1,5 +1,5 @@
 /**
- * Kora Voice Widget v2 — part 4 of 10: product cards and the suggestions under Kora's answer (Step 2 of
+ * Kora Voice Widget v2 — part 4 of 12: product cards and the suggestions under Kora's answer (Step 2 of
  * the December 2026 design). The relay sends { type: 'product' } once Kora has said a product's name, and
  * { type: 'followups' } when her answer to the shopper is over (relay: gemini/product-cards.mjs). Both
  * are kept on her reply in the transcript, so they come back on the next page.

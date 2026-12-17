@@ -364,7 +364,7 @@ body.admin-bar .kp-drawer .kp-legacy-checkout {
 /* ============================ Sign in / Guest tabs ============================ */
 .kp-drawer .kp-legacy-checkout__authtabs {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 4px;
   margin: 2px 0 16px;
   padding: 4px;
@@ -375,7 +375,8 @@ body.admin-bar .kp-drawer .kp-legacy-checkout {
 }
 
 .kp-drawer .kp-legacy-checkout__authtab {
-  height: 42px;
+  height: auto;
+  overflow-wrap: anywhere;
   min-height: 42px;
   padding: 0 10px;
   border: 1px solid transparent;
@@ -401,7 +402,7 @@ body.admin-bar .kp-drawer .kp-legacy-checkout {
 
 /* Sign-in tab: hide the guest-only form sections; keep the summary. */
 .kp-drawer [data-kp-checkout-tab="signin"] .kp-legacy-checkout__section--contact,
-.kp-drawer [data-kp-checkout-tab="signin"] .kp-legacy-checkout__section--address,
+.kp-drawer [data-kp-checkout-tab="signin"] :is(.kp-legacy-checkout__section--address, [data-kp-rates]),
 .kp-drawer [data-kp-checkout-tab="signin"] .kp-legacy-checkout__section--payment {
   display: none !important;
 }
@@ -739,13 +740,13 @@ body.admin-bar .kp-drawer .kp-legacy-checkout {
  * above each stacked group, matching the portal's Live Preview mock. The Sign
  * in tab keeps the label-driven, no-heading layout above untouched. */
 .kp-drawer [data-kp-checkout-tab="guest"] .kp-legacy-checkout__section--contact > .kp-legacy-checkout__section-head,
-.kp-drawer [data-kp-checkout-tab="guest"] .kp-legacy-checkout__section--address > .kp-legacy-checkout__section-head,
+.kp-drawer [data-kp-checkout-tab="guest"] :is(.kp-legacy-checkout__section--address, [data-kp-rates]) > .kp-legacy-checkout__section-head,
 .kp-drawer [data-kp-checkout-tab="guest"] .kp-legacy-checkout__section--payment > .kp-legacy-checkout__section-head {
   display: block !important;
 }
 
 .kp-drawer [data-kp-checkout-tab="guest"] .kp-legacy-checkout__section--contact > .kp-legacy-checkout__section-head h3,
-.kp-drawer [data-kp-checkout-tab="guest"] .kp-legacy-checkout__section--address > .kp-legacy-checkout__section-head h3,
+.kp-drawer [data-kp-checkout-tab="guest"] :is(.kp-legacy-checkout__section--address, [data-kp-rates]) > .kp-legacy-checkout__section-head h3,
 .kp-drawer [data-kp-checkout-tab="guest"] .kp-legacy-checkout__section--payment > .kp-legacy-checkout__section-head h3 {
   margin: 2px 0 12px;
   color: var(--kp-d-muted);
@@ -929,6 +930,7 @@ body.admin-bar .kp-drawer .kp-legacy-checkout {
 
 /* Field label row: label on the left, email/phone toggle on the right. */
 .kp-drawer .kp-legacy-checkout__field-head {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1176,6 +1178,11 @@ body > .iti.iti--container .iti__country-list {
   border-radius: 12px !important;
   box-shadow: var(--kp-d-raise-sm), var(--kp-d-bevel) !important;
   overflow: hidden;
+}
+
+.kp-drawer .kp-legacy-checkout #card_holder_name:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
 }
 
 /* Cardholder name input: 16px text, left-aligned hint (the only non-iframe

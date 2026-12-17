@@ -3,7 +3,7 @@
  * Plugin Name: Krepling Pay for WooCommerce
  * Plugin URI: https://krepling.com/
  * Description: Enable fast and secure transactions with Krepling's customer friendly checkout. Store payment information safely for card-not-present transactions.
- * Version: 1.3.11
+ * Version: 1.3.13
  * Author: Krepling
  * License: GPLv2 or later
  * License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -21,7 +21,7 @@
 defined('ABSPATH') || exit;
 
 if (!defined('KREPLING_PLUGIN_VERSION')) {
-    define('KREPLING_PLUGIN_VERSION', '1.3.11');
+    define('KREPLING_PLUGIN_VERSION', '1.3.13');
 }
 
 if (!defined('KREPLING_PLUGIN_FILE')) {
@@ -77,6 +77,7 @@ if (!function_exists('krepling_load_runtime_dependencies')) {
         require_once KREPLING_PLUGIN_DIR . 'inc/drawer-checkout/bootstrap.php';
         require_once KREPLING_PLUGIN_DIR . 'inc/fullpage-checkout/bootstrap.php';
         require_once KREPLING_PLUGIN_DIR . 'inc/order-received/bootstrap.php';
+        require_once KREPLING_PLUGIN_DIR . 'inc/checkout-studio/bootstrap.php';
         require_once KREPLING_PLUGIN_DIR . 'inc/aria.php';
         require_once KREPLING_PLUGIN_DIR . 'inc/aria-enqueue.php';
         require_once KREPLING_PLUGIN_DIR . 'inc/kora-cart-handoff.php';
@@ -1481,13 +1482,17 @@ if (!function_exists('krepling_log_pay_action_preconditions')) {
 }
 add_action('wp', 'krepling_log_pay_action_preconditions', 19);
 
-function krepling_get_payment_markup()
-{
+/**
+ * Render the payment surface for the current checkout.
+ *
+ * @param callable|null $collect_summary Optional full-page summary receiver.
+ */
+function krepling_get_payment_markup( ?callable $collect_summary = null ): string {
     if (!function_exists('WC')) {
         return '';
     }
 
-    $renderBlockStyleChangePayment = function_exists('krepling_subscriptions_should_render_block_style_change_payment_ui') &&
+    $render_block_style_change_payment = function_exists('krepling_subscriptions_should_render_block_style_change_payment_ui') &&
         krepling_subscriptions_should_render_block_style_change_payment_ui();
 
     if (function_exists('krepling_checkout_debug_log')) {
@@ -1505,7 +1510,7 @@ function krepling_get_payment_markup()
             'is_checkout' => function_exists('is_checkout') ? (bool) is_checkout() : false,
             'is_checkout_pay_page' => function_exists('is_checkout_pay_page') ? (bool) is_checkout_pay_page() : false,
             'is_wc_endpoint_url' => function_exists('is_wc_endpoint_url') ? (bool) is_wc_endpoint_url() : false,
-            'render_block_style_change_payment' => $renderBlockStyleChangePayment,
+            'render_block_style_change_payment' => $render_block_style_change_payment,
             'posted_payment_method' => isset($_POST['payment_method']) && !is_array($_POST['payment_method'])
                 ? sanitize_text_field(wp_unslash((string) $_POST['payment_method']))
                 : '',
@@ -1516,15 +1521,11 @@ function krepling_get_payment_markup()
         // phpcs:enable WordPress.Security.NonceVerification.Missing
     }
 
-    if (
-        $renderBlockStyleChangePayment
-    ) {
+    if ( $render_block_style_change_payment ) {
         return krepling_get_subscription_change_payment_block_markup();
     }
 
-    return function_exists('krepling_get_new_legacy_payment_markup')
-        ? krepling_get_new_legacy_payment_markup()
-        : '';
+    return function_exists( 'krepling_get_new_legacy_payment_markup' ) ? krepling_get_new_legacy_payment_markup( $collect_summary ) : '';
 }
 
 function krepling_get_subscription_change_payment_block_markup(array $args = [])
@@ -1626,6 +1627,11 @@ function krepling_method_uninstall()
     delete_option('woocommerce_krepling_settings');
     delete_option('woocommerce_krepling_logo');
     delete_transient('krepling_maps_script_url');
+    // Kora's store-read caches and scope-upgrade marker (the plugin's runtime files aren't loaded on uninstall).
+    require_once KREPLING_PLUGIN_DIR . 'inc/aria-cache.php';
+    require_once KREPLING_PLUGIN_DIR . 'inc/aria-scope.php';
+    krepling_aria_cache_forget_all();
+    krepling_aria_scope_forget_upgrade();
 }
 
 /*
